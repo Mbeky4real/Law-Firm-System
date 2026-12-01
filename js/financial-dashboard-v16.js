@@ -103,7 +103,8 @@
     });
     manual.filter(t=>approved(t)&&t.tx_type==='revenue'&&date(t.date)>=start&&date(t.date)<=end).forEach(t=>{
       const paid=num(t.amount),revenue=t.client_receivable&&num(t.agreed_amount)>0?num(t.agreed_amount):paid;
-      const outstanding=t.client_receivable?Math.max(0,num(t.outstanding_amount)||revenue-paid):0;
+      const hasOutstanding=t.outstanding_amount!==null&&t.outstanding_amount!==undefined&&t.outstanding_amount!=='';
+      const outstanding=t.client_receivable?Math.max(0,hasOutstanding?num(t.outstanding_amount):revenue-paid):0;
       rows.push({kind:'manual',id:t.id,client:t.receivable_client_name||t.counterparty||'Other revenue',matter:t.receivable_matter_ref||t.description||'General / Unlinked',source:t.reference||'Manual revenue',currency:t.currency||'TZS',revenue,paid,outstanding,status:outstanding<=.01?'Paid':paid>0?'Part Paid':'Unpaid'});
     });
     return rows.sort((a,b)=>b.revenue-a.revenue);
@@ -127,7 +128,8 @@
       if(outstanding>.01)rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',dueDate:date(i.due_date),revenue:total,paid,outstanding,status:paymentIntegrity(i).needsReconciliation?'Needs Reconciliation':paid>0?'Part Paid':'Unpaid'});
     });
     manual.filter(t=>approved(t)&&t.client_receivable&&date(t.date)<=end).forEach(t=>{
-      const outstanding=Math.max(0,num(t.outstanding_amount));if(outstanding<=.01)return;
+      const hasOutstanding=t.outstanding_amount!==null&&t.outstanding_amount!==undefined&&t.outstanding_amount!=='';
+      const outstanding=Math.max(0,hasOutstanding?num(t.outstanding_amount):num(t.agreed_amount||t.amount)-num(t.amount));if(outstanding<=.01)return;
       rows.push({kind:'manual',id:t.id,client:t.receivable_client_name||t.counterparty||'Unknown client',matter:t.receivable_matter_ref||t.description||'General / Unlinked',source:t.reference||'—',currency:t.currency||'TZS',dueDate:'',revenue:num(t.agreed_amount||t.amount),paid:num(t.amount),outstanding,status:'Part Paid'});
     });
     return rows.sort((a,b)=>b.outstanding-a.outstanding);
@@ -427,7 +429,7 @@
   }
 
   function renderCollectionHealth(){
-    const host=q('fdClientMatterRevenueV2');if(!host)return;const rows=periodClientRows(),rev=totals(rows,'revenue'),paid=totals(rows,'paid'),due=totals(rows,'outstanding'),ratio=num(rev.TZS)?Math.round(num(paid.TZS)/num(rev.TZS)*100):0,usdRatio=num(rev.USD)?Math.round(num(paid.USD)/num(rev.USD)*100):0;
+    const host=q('fdClientMatterRevenueV2');if(!host)return;const rows=periodClientRows(),rev=totals(rows,'revenue'),paid=totals(rows,'paid'),due=totals(rows,'outstanding'),ratio=num(rev.TZS)?Math.min(100,Math.round(num(paid.TZS)/num(rev.TZS)*100)):0,usdRatio=num(rev.USD)?Math.min(100,Math.round(num(paid.USD)/num(rev.USD)*100)):0;
     const open=rows.filter(r=>r.outstanding>.01),clients=new Set(open.map(r=>`${r.client}|${r.currency}`)).size;
     host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div style="font-size:12px;font-weight:900;color:var(--navy)">COLLECTION HEALTH</div><div style="font-size:9px;color:var(--muted);margin-top:2px">Settlement performance · TZS status basis; USD shown separately</div></div><div style="font-size:24px;font-weight:900;color:${ratio>=80?'#16803c':ratio>=60?'#b45309':'#b42318'}">${ratio}%</div></div><div style="height:7px;background:#e5e7eb;border-radius:8px;margin:10px 0"><div style="height:100%;width:${ratio}%;background:${ratio>=80?'#16803c':ratio>=60?'#d97706':'#b42318'};border-radius:8px"></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:10px;margin-bottom:8px"><div>Recognised<br><b>${money('TZS',rev.TZS)}</b></div><div>Settled incl. WHT<br><b style="color:#16803c">${money('TZS',paid.TZS)}</b></div><div>Outstanding<br><b style="color:#b42318">${money('TZS',due.TZS)}</b></div></div><div style="font-size:9px;color:var(--muted);margin-bottom:5px">${clients} client${clients===1?'':'s'} with open selected-period balances${num(rev.USD)?` · USD settlement ${usdRatio}%`:''}${num(due.USD)?` · USD ${num(due.USD).toLocaleString()} outstanding`:''}</div>${open.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:1fr repeat(3,minmax(74px,.55fr));gap:7px;border:0;border-top:1px solid var(--border);background:transparent;padding:7px 0;text-align:left;cursor:pointer;font-size:10px"><b>${esc(r.client)}</b><span style="text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="text-align:right;color:#b42318">Due<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')}`;
     host.onclick=e=>{const b=e.target.closest('[data-v16-kind]');if(b&&typeof fdOpenReceivableSourceV2==='function')fdOpenReceivableSourceV2(b.dataset.v16Kind,b.dataset.v16Id)};
@@ -510,7 +512,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0 4px;margin-top:8px;border-top:2px solid var(--border);font-size:12px"><b style="color:var(--navy)">VAT recorded on tax invoices</b><b style="color:#1e40af">${vatLines.map(x=>esc(x.text)).join(' · ')||'TZS 0'}</b></div>
       <div style="font-size:9px;color:var(--muted);text-align:right">${vat.taxInvoiceCount} VAT-bearing tax invoice(s) using the dashboard's existing recognition-date rule</div>
       ${pipelineLines.length?`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0 3px;margin-top:5px;border-top:1px dashed var(--border);font-size:11px"><span style="color:var(--muted)">Proforma VAT · pipeline only, not included in tax-invoice VAT</span><span style="font-weight:700;color:#64748b">${pipelineLines.map(x=>esc(x.text)).join(' · ')}</span></div>`:''}
-      ${payrollSourceError?'<div style="font-size:10px;color:#b42318;margin-top:8px">Payroll source could not be verified. Refresh the dashboard or check payroll permissions.</div>':''}
+      ${payrollSourceError?'<div style="font-size:10px;color:#b42318;margin-top:8px">Payroll source could not be verified. Refresh the dashboard or check payroll permissions.</div>':payrollLinesError?'<div style="font-size:10px;color:#92400e;margin-top:8px">Payroll summary is available, but employee-level health-insurance detail could not be read.</div>':''}
     </div>`;
   }
   function renderStatus(){
