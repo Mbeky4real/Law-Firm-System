@@ -28,6 +28,7 @@
   let authoritativePayrollRuns=[];
   let authoritativePayrollLines=[];
   let payrollSourceError=false;
+  let payrollLinesError=false;
   let refreshPromise=null;
   let paymentLedgerLoadError=false;
   let rendering=false;
@@ -490,14 +491,14 @@
       ['Employer PAYE',chosen.total_employer_paye],
       ['Employee NSSF',chosen.total_employee_nssf],
       ['Employer NSSF',chosen.total_employer_nssf],
-      ['Health Insurance',health],
+      ['Health Insurance',payrollLinesError?'Not available':health],
       ['SDL',chosen.total_sdl],
       ['WCF',chosen.total_wcf],
       ['Total Employer Cost',chosen.total_employer_cost]
     ]:[
       ['Net Salaries',null],['PAYE',null],['NSSF',null],['Health Insurance',null],['SDL',null],['WCF',null]
     ];
-    const payrollHtml=payrollRows.map(([label,value])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-top:1px solid var(--border);font-size:11px"><span style="color:var(--muted)">${esc(label)}</span><b style="color:${finalised?'var(--navy)':'#92400e'}">${finalised?money('TZS',value):esc(pendingLabel)}</b></div>`).join('');
+    const payrollHtml=payrollRows.map(([label,value])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-top:1px solid var(--border);font-size:11px"><span style="color:var(--muted)">${esc(label)}</span><b style="color:${finalised?'var(--navy)':'#92400e'}">${finalised?(value==='Not available'?'Not available':money('TZS',value)):esc(pendingLabel)}</b></div>`).join('');
     host.innerHTML=`<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:16px;margin:0">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:3px">
         <div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--muted)">MONTHLY OBLIGATIONS</div>
@@ -635,18 +636,23 @@
       authoritativePayrollRuns=Array.isArray(runs)?runs:[];
       const chosen=authoritativePayrollRuns.filter(r=>String(r.status||'').toLowerCase()!=='cancelled')
         .sort((a,b)=>(String(b.status||'').toLowerCase()==='locked'?2:String(b.status||'').toLowerCase()==='approved'?1:0)-(String(a.status||'').toLowerCase()==='locked'?2:String(a.status||'').toLowerCase()==='approved'?1:0)||String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
-      authoritativePayrollLines=[];
-      if(chosen&&['approved','locked'].includes(String(chosen.status||'').toLowerCase())){
-        const {data:lines,error:lineError}=await sb.from('hr_payroll_lines')
-          .select('payroll_run_id,health_insurance_amount')
-          .eq('payroll_run_id',chosen.id);
-        if(lineError)throw lineError;
-        authoritativePayrollLines=Array.isArray(lines)?lines:[];
-      }
+      authoritativePayrollLines=[];payrollLinesError=false;
       payrollSourceError=false;
+      if(chosen&&['approved','locked'].includes(String(chosen.status||'').toLowerCase())){
+        try{
+          const {data:lines,error:lineError}=await sb.from('hr_payroll_lines')
+            .select('payroll_run_id,health_insurance_amount')
+            .eq('payroll_run_id',chosen.id);
+          if(lineError)throw lineError;
+          authoritativePayrollLines=Array.isArray(lines)?lines:[];
+        }catch(lineError){
+          console.warn('[MOLMS financial dashboard payroll line source]',lineError);
+          payrollLinesError=true;
+        }
+      }
     }catch(e){
       console.warn('[MOLMS financial dashboard payroll source]',e);
-      authoritativePayrollRuns=[];authoritativePayrollLines=[];payrollSourceError=true;
+      authoritativePayrollRuns=[];authoritativePayrollLines=[];payrollSourceError=true;payrollLinesError=false;
     }
   }
   async function refresh(){
