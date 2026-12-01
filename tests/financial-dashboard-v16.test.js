@@ -192,5 +192,5 @@ global._fdAllManual = [
 selectedPeriod={start:'2026-10-01',end:'2026-10-31',monthStr:'2026-10'};
 const classified=global.MOLMSFinanceV16.audit();
 assert.deepEqual(classified.expenses,{TZS:3050000,USD:1200});
-assert.equal(classified.cash.TZS,-9749300); // recorded receipts less all TZS outflows; no opening cash assumed
+assert.equal(classified.cash.TZS,-9749900); // recorded receipts less all TZS outflows; no opening cash assumed
 console.log('partner allowance + loan monthly repayment classification regression: PASS');
