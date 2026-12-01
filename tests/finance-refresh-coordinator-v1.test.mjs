@@ -7,7 +7,8 @@ for (const name of ['invSaveDraft','invIssueInvoice','invSubmitPayment','invVoid
   assert.ok(source.includes("'" + name + "'"), 'Missing mutation hook: ' + name);
 }
 assert.match(source, /MOLMSInvoiceRegisterRepairV1\.refresh/);
-assert.match(source, /MOLMSReceivablesRecoveryV1\.refresh/);
+assert.match(source, /MOLMSFinanceV16\.refresh/);
+assert.doesNotMatch(source, /MOLMSReceivablesRecoveryV1\.refresh/);
 assert.match(source, /invLoadSavedList/);
 assert.match(source, /window\.fdRefresh/);
 assert.match(register, /MOLMSInvoiceRegisterRepairV1\.refresh=run/);
