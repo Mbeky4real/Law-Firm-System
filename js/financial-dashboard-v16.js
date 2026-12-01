@@ -25,8 +25,10 @@
   };
 
   let paymentRows=[];
-  let expenseRegisterRows=[];
   let authoritativePayrollRuns=[];
+  let authoritativePayrollLines=[];
+  let payrollSourceError=false;
+  let refreshPromise=null;
   let paymentLedgerLoadError=false;
   let rendering=false;
 
@@ -47,7 +49,7 @@
 
   function validTax(i){
     const st=String(i.status||'').toLowerCase();
-    return String(i.invoice_type||'tax').toLowerCase()==='tax'&&!['draft','void','cancelled','superseded'].includes(st);
+    return String(i.invoice_type||'tax').toLowerCase()==='tax'&&!i.voided_at&&!['draft','void','cancelled','superseded'].includes(st);
   }
 
   // Payment dates and amounts come only from Invoice Module ledger rows.
@@ -158,7 +160,7 @@
       .forEach(t=>{
         const cur=t.currency||'TZS',amount=num(t.amount),d=date(t.date);
         const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
-        const duplicate=ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&(!client||!e.client||e.client===client));
+        const duplicate=!!client&&ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!e.client&&e.client===client);
         if(!duplicate)add(out,cur,amount);
       });
     return out;
@@ -426,7 +428,7 @@
   function renderCollectionHealth(){
     const host=q('fdClientMatterRevenueV2');if(!host)return;const rows=periodClientRows(),rev=totals(rows,'revenue'),paid=totals(rows,'paid'),due=totals(rows,'outstanding'),ratio=num(rev.TZS)?Math.round(num(paid.TZS)/num(rev.TZS)*100):0,usdRatio=num(rev.USD)?Math.round(num(paid.USD)/num(rev.USD)*100):0;
     const open=rows.filter(r=>r.outstanding>.01),clients=new Set(open.map(r=>`${r.client}|${r.currency}`)).size;
-    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div style="font-size:12px;font-weight:900;color:var(--navy)">COLLECTION HEALTH</div><div style="font-size:9px;color:var(--muted);margin-top:2px">Settlement performance · TZS status basis; USD shown separately</div></div><div style="font-size:24px;font-weight:900;color:${ratio>=80?'#16803c':ratio>=60?'#b45309':'#b42318'}">${ratio}%</div></div><div style="height:7px;background:#e5e7eb;border-radius:8px;margin:10px 0"><div style="height:100%;width:${ratio}%;background:${ratio>=80?'#16803c':ratio>=60?'#d97706':'#b42318'};border-radius:8px"></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:10px;margin-bottom:8px"><div>Recognised<br><b>${money('TZS',rev.TZS)}</b></div><div>Collected<br><b style="color:#16803c">${money('TZS',paid.TZS)}</b></div><div>Outstanding<br><b style="color:#b42318">${money('TZS',due.TZS)}</b></div></div><div style="font-size:9px;color:var(--muted);margin-bottom:5px">${clients} client${clients===1?'':'s'} with open selected-period balances${num(rev.USD)?` · USD settlement ${usdRatio}%`:''}${num(due.USD)?` · USD ${num(due.USD).toLocaleString()} outstanding`:''}</div>${open.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:1fr repeat(3,minmax(74px,.55fr));gap:7px;border:0;border-top:1px solid var(--border);background:transparent;padding:7px 0;text-align:left;cursor:pointer;font-size:10px"><b>${esc(r.client)}</b><span style="text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="text-align:right;color:#b42318">Due<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')}`;
+    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div style="font-size:12px;font-weight:900;color:var(--navy)">COLLECTION HEALTH</div><div style="font-size:9px;color:var(--muted);margin-top:2px">Settlement performance · TZS status basis; USD shown separately</div></div><div style="font-size:24px;font-weight:900;color:${ratio>=80?'#16803c':ratio>=60?'#b45309':'#b42318'}">${ratio}%</div></div><div style="height:7px;background:#e5e7eb;border-radius:8px;margin:10px 0"><div style="height:100%;width:${ratio}%;background:${ratio>=80?'#16803c':ratio>=60?'#d97706':'#b42318'};border-radius:8px"></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:10px;margin-bottom:8px"><div>Recognised<br><b>${money('TZS',rev.TZS)}</b></div><div>Settled incl. WHT<br><b style="color:#16803c">${money('TZS',paid.TZS)}</b></div><div>Outstanding<br><b style="color:#b42318">${money('TZS',due.TZS)}</b></div></div><div style="font-size:9px;color:var(--muted);margin-bottom:5px">${clients} client${clients===1?'':'s'} with open selected-period balances${num(rev.USD)?` · USD settlement ${usdRatio}%`:''}${num(due.USD)?` · USD ${num(due.USD).toLocaleString()} outstanding`:''}</div>${open.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:1fr repeat(3,minmax(74px,.55fr));gap:7px;border:0;border-top:1px solid var(--border);background:transparent;padding:7px 0;text-align:left;cursor:pointer;font-size:10px"><b>${esc(r.client)}</b><span style="text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="text-align:right;color:#b42318">Due<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')}`;
     host.onclick=e=>{const b=e.target.closest('[data-v16-kind]');if(b&&typeof fdOpenReceivableSourceV2==='function')fdOpenReceivableSourceV2(b.dataset.v16Kind,b.dataset.v16Id)};
   }
 
@@ -472,44 +474,44 @@
 
   function renderObligations(){
     const host=q('fdMonthlyObligationsStableV6')||q('fdMonthlyObligations');if(!host)return;
-    // A draft/submitted payroll is a planning figure, not a final obligation.
-    // Wrap the existing calculator once, preserving its VAT/statutory detail
-    // while allowing only an approved or locked run to be treated as generated.
-    try{
-      if(typeof fdMonthlyObligations==='function'&&!fdMonthlyObligations.__v16Authoritative){
-        const original=fdMonthlyObligations;
-        const authoritative=function(){
-          const o=original.apply(this,arguments)||{};
-          const status=String(o.run?.status||'').toLowerCase();
-          const finalised=['approved','locked'].includes(status);
-          if(o.payrollGenerated&&!finalised)return {...o,payrollGenerated:false,run:null,netSalaries:0,paye:0,nssf:0,health:0,sdl:0,wcf:0,total:0};
-          return o;
-        };
-        authoritative.__v16Authoritative=true;
-        fdMonthlyObligations=authoritative;
-      }
-    }catch(e){}
-    let o;try{o=fdMonthlyObligations()}catch(e){return}if(o.payrollGenerated)return;
-    const month=new Date(o.month+'-01T00:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'}),vat=vatPosition(),vatLines=moneyLines(vat.payable,false),pipelineLines=moneyLines(vat.pipeline,false).filter(x=>x.value>0);
-    const pendingRow=label=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0;font-size:12px"><span style="color:var(--muted)">${label}</span><span style="font-weight:700;color:#92400e">Pending payroll</span></div>`;
+    const monthKey=bounds().start.slice(0,7);
+    const runs=authoritativePayrollRuns.filter(r=>String(r.payroll_month||'')===monthKey&&!r.deleted_at&&String(r.status||'').toLowerCase()!=='cancelled');
+    const rank=r=>String(r.status||'').toLowerCase()==='locked'?2:String(r.status||'').toLowerCase()==='approved'?1:0;
+    const chosen=runs.slice().sort((a,b)=>rank(b)-rank(a)||String(b.created_at||'').localeCompare(String(a.created_at||'')))[0]||null;
+    const finalised=chosen&&['approved','locked'].includes(String(chosen.status||'').toLowerCase());
+    const lines=chosen?authoritativePayrollLines.filter(r=>r.payroll_run_id===chosen.id):[];
+    const health=lines.reduce((sum,r)=>sum+num(r.health_insurance_amount),0);
+    const vat=vatPosition(),vatLines=moneyLines(vat.payable,false),pipelineLines=moneyLines(vat.pipeline,false).filter(x=>x.value>0);
+    const monthLabel=new Date(monthKey+'-01T00:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'});
+    const pendingLabel=payrollSourceError?'Payroll data unavailable':chosen?'Payroll pending approval':'Payroll not generated';
+    const payrollRows=finalised?[
+      ['Net Salaries',chosen.total_net],
+      ['Employee PAYE',chosen.total_employee_paye??chosen.total_paye],
+      ['Employer PAYE',chosen.total_employer_paye],
+      ['Employee NSSF',chosen.total_employee_nssf],
+      ['Employer NSSF',chosen.total_employer_nssf],
+      ['Health Insurance',health],
+      ['SDL',chosen.total_sdl],
+      ['WCF',chosen.total_wcf],
+      ['Total Employer Cost',chosen.total_employer_cost]
+    ]:[
+      ['Net Salaries',null],['PAYE',null],['NSSF',null],['Health Insurance',null],['SDL',null],['WCF',null]
+    ];
+    const payrollHtml=payrollRows.map(([label,value])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-top:1px solid var(--border);font-size:11px"><span style="color:var(--muted)">${esc(label)}</span><b style="color:${finalised?'var(--navy)':'#92400e'}">${finalised?money('TZS',value):esc(pendingLabel)}</b></div>`).join('');
     host.innerHTML=`<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:16px;margin:0">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:2px">
-        <div style="font-size:11px;font-weight:700;letter-spacing:.5px;color:var(--muted)">MONTHLY OBLIGATIONS</div>
-        <span style="font-size:10px;font-weight:700;color:#92400e;background:#fef3c7;padding:2px 8px;border-radius:10px;white-space:nowrap">Payroll not generated</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:3px">
+        <div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--muted)">MONTHLY OBLIGATIONS</div>
+        <span style="font-size:10px;font-weight:800;color:${finalised?'#166534':'#92400e'};background:${finalised?'#ecfdf3':'#fef3c7'};padding:3px 8px;border-radius:10px">${finalised?'Payroll '+String(chosen.status).toUpperCase():esc(pendingLabel)}</span>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(month)}</div>
-      <div style="font-size:18px;font-weight:900;color:var(--navy);margin-bottom:2px">${vatLines.map(x=>esc(x.text)).join(' · ')}</div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Confirmed invoice VAT · payroll obligations pending</div>
-      <div style="border-top:1px solid var(--border);padding-top:6px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 8px;margin:0 -8px 4px;background:#f6f8fb;border-radius:8px;font-size:12px"><span style="font-weight:800;color:var(--navy)">Net Salaries</span><span style="font-weight:800;color:#92400e">Pending payroll</span></div>
-        ${['PAYE','NSSF','Health Insurance','SDL','WCF'].map(pendingRow).join('')}
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0 4px;margin-top:4px;border-top:1px solid var(--border);font-size:12px"><span style="font-weight:800;color:var(--navy)">VAT on Tax Invoices</span><span style="font-weight:900;color:#1e40af">${vatLines.map(x=>esc(x.text)).join(' · ')}</span></div>
-        <div style="font-size:9px;color:var(--muted);text-align:right">${vat.taxInvoiceCount} VAT-bearing tax invoice${vat.taxInvoiceCount===1?'':'s'} recognised in this period</div>
-        ${pipelineLines.length?`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0 3px;margin-top:5px;border-top:1px dashed var(--border);font-size:11px"><span style="color:var(--muted)">Proforma VAT — not yet payable</span><span style="font-weight:700;color:#64748b">${pipelineLines.map(x=>esc(x.text)).join(' · ')}</span></div><div style="font-size:9px;color:var(--muted)">Moves to invoice VAT automatically when payment converts the proforma to a tax invoice.</div>`:''}
-      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(monthLabel)} · payroll is sourced from the selected month's approved/locked payroll run</div>
+      <div style="font-size:12px;font-weight:900;color:var(--navy);margin-bottom:5px">PAYROLL STATUTORY AND EMPLOYMENT COSTS</div>
+      ${payrollHtml}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0 4px;margin-top:8px;border-top:2px solid var(--border);font-size:12px"><b style="color:var(--navy)">VAT recorded on tax invoices</b><b style="color:#1e40af">${vatLines.map(x=>esc(x.text)).join(' · ')||'TZS 0'}</b></div>
+      <div style="font-size:9px;color:var(--muted);text-align:right">${vat.taxInvoiceCount} VAT-bearing tax invoice(s) using the dashboard's existing recognition-date rule</div>
+      ${pipelineLines.length?`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0 3px;margin-top:5px;border-top:1px dashed var(--border);font-size:11px"><span style="color:var(--muted)">Proforma VAT · pipeline only, not included in tax-invoice VAT</span><span style="font-weight:700;color:#64748b">${pipelineLines.map(x=>esc(x.text)).join(' · ')}</span></div>`:''}
+      ${payrollSourceError?'<div style="font-size:10px;color:#b42318;margin-top:8px">Payroll source could not be verified. Refresh the dashboard or check payroll permissions.</div>':''}
     </div>`;
   }
-
   function renderStatus(){
     const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0,cashVerified=!!m.cash.openingBalanceConfigured&&!m.cash.reconciliationPending&&!paymentLedgerLoadError&&!!m.cashAvailable&&Number.isFinite(Number(m.cashAvailable.TZS)),cash=cashVerified?num(m.cashAvailable.TZS):null;
     const {start,end}=bounds(),{manual}=data();
@@ -625,22 +627,38 @@
   async function loadAuthoritativeExpenseAndPayrollSources(){
     try{
       if(typeof sb==='undefined'||!sb)throw new Error('Finance database connection unavailable');
-      const {start,end}=bounds();
-      const [expenseResult,payrollResult]=await Promise.all([
-        sb.from('expense_entries').select('id,date,category,description,amount,status,expense_register_id,expense_registers!inner(status)').gte('date',start).lte('date',end),
-        sb.from('hr_payroll_runs').select('id,payroll_month,status,total_net,deleted_at').eq('payroll_month',start.slice(0,7)).is('deleted_at',null)
-      ]);
-      if(expenseResult.error)throw expenseResult.error;
-      if(payrollResult.error)throw payrollResult.error;
-      expenseRegisterRows=(expenseResult.data||[]).map(e=>({...e,register_status:e.expense_registers?.status||e.register_status||''}));
-      authoritativePayrollRuns=payrollResult.data||[];
-    }catch(e){console.warn('[MOLMS finance V16 expense/payroll sources]',e);expenseRegisterRows=[];authoritativePayrollRuns=[];}
+      const month=bounds().start.slice(0,7);
+      const {data:runs,error}=await sb.from('hr_payroll_runs')
+        .select('id,payroll_month,status,total_net,total_gross,total_employee_nssf,total_employer_nssf,total_employee_paye,total_employer_paye,total_paye,total_sdl,total_wcf,total_employer_cost,created_at,deleted_at')
+        .eq('payroll_month',month).is('deleted_at',null).order('created_at',{ascending:false});
+      if(error)throw error;
+      authoritativePayrollRuns=Array.isArray(runs)?runs:[];
+      const chosen=authoritativePayrollRuns.filter(r=>String(r.status||'').toLowerCase()!=='cancelled')
+        .sort((a,b)=>(String(b.status||'').toLowerCase()==='locked'?2:String(b.status||'').toLowerCase()==='approved'?1:0)-(String(a.status||'').toLowerCase()==='locked'?2:String(a.status||'').toLowerCase()==='approved'?1:0)||String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
+      authoritativePayrollLines=[];
+      if(chosen&&['approved','locked'].includes(String(chosen.status||'').toLowerCase())){
+        const {data:lines,error:lineError}=await sb.from('hr_payroll_lines')
+          .select('payroll_run_id,health_insurance_amount')
+          .eq('payroll_run_id',chosen.id);
+        if(lineError)throw lineError;
+        authoritativePayrollLines=Array.isArray(lines)?lines:[];
+      }
+      payrollSourceError=false;
+    }catch(e){
+      console.warn('[MOLMS financial dashboard payroll source]',e);
+      authoritativePayrollRuns=[];authoritativePayrollLines=[];payrollSourceError=true;
+    }
   }
-
-  async function refresh(){await Promise.all([loadPayments(),loadAuthoritativeExpenseAndPayrollSources()]);render();setTimeout(render,30);setTimeout(render,180)}
-  const baseRefresh=window.fdRefresh;
-  if(typeof baseRefresh==='function')window.fdRefresh=async function(){const result=await baseRefresh.apply(this,arguments);await refresh();return result};
-  window.addEventListener('load',()=>{setTimeout(refresh,900);setTimeout(refresh,1800)});
+  async function refresh(){
+    if(refreshPromise)return refreshPromise;
+    refreshPromise=(async()=>{
+      await Promise.all([loadPayments(),loadAuthoritativeExpenseAndPayrollSources()]);
+      render();
+      return {payments:paymentRows.length,payrollRuns:authoritativePayrollRuns.length,paymentLedgerLoadError,payrollSourceError};
+    })().finally(()=>{refreshPromise=null});
+    return refreshPromise;
+  }
+  window.addEventListener('load',()=>{setTimeout(refresh,900)});
   // The legacy application can repaint its executive snapshot after the V16
   // render. Enforce the approved three-card structure, not merely the old labels.
   const approvedKpiLabels=['TOTAL REVENUE','TOTAL EXPENSES','CASH AVAILABLE'];
@@ -667,9 +685,9 @@
         // rebuild the executive row directly from the same authoritative audit.
         const a=window.MOLMSFinanceV16&&window.MOLMSFinanceV16.audit?window.MOLMSFinanceV16.audit():metrics();
         host.innerHTML=[
-          card('TOTAL REVENUE',a.revenue||{TZS:0},'#16803d','Recognised invoice and manual revenue · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'revenue'),
-          card('TOTAL EXPENSES',a.expenses||{TZS:0},'#b42318','Approved ordinary operating expenses; partner drawings and loan principal repayments excluded · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'expenses'),
-          card('CASH AVAILABLE',a.cashAvailable||{TZS:0},num(a.cashAvailable?.TZS)>=0?'#167244':'#b42318','Cash receipts less approved manual expenditure and drawings · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'cash')
+          card('TOTAL REVENUE',a.revenue||{TZS:0},'#16803d','Issued tax invoice totals + approved manual revenue · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'revenue'),
+          card('TOTAL EXPENSES',a.expenses||{TZS:0},'#b42318','Approved operating expenses; partner drawings and loan principal repayments excluded · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'expenses'),
+          card('CASH AVAILABLE',a.cashAvailable,num(a.cashAvailable?.TZS)>=0?'#167244':'#b42318','Opening cash balance must be verified before a cash balance is shown · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'cash')
         ].join('');
         host.setAttribute('data-molms-approved-kpi-snapshot','3-card-v2');
         applyExecutiveSnapshotLayout();
@@ -682,8 +700,9 @@
     if(!kpi&&!client)return;
     const d=data();
     // Include approval fields in the polling signature: approval updates do not change row counts.
-    const manualApprovalSignature=d.manual.map(t=>[t.id,t.status,t.is_approved,t.approval_status,t.amount,t.date].join(':')).join(';');
-    const signature=[d.invoices.length,d.manual.length,manualApprovalSignature,d.entries.length,d.payroll.length,d.office.length,bounds().start,bounds().end].join('|');
+    const manualApprovalSignature=d.manual.map(t=>[t.id,t.status,t.is_approved,t.approval_status,t.amount,t.date,t.agreed_amount,t.outstanding_amount].join(':')).join(';');
+    const invoiceSignature=d.invoices.map(i=>[i.id,i.status,i.amount_paid,i.withholding_tax_amount,i.total_due,i.updated_at].join(':')).join(';');
+    const signature=[invoiceSignature,manualApprovalSignature,d.entries.length,d.payroll.length,d.office.length,bounds().start,bounds().end].join('|');
     enforceExecutiveSnapshot();
     if(signature!==lastDataSignature){lastDataSignature=signature;refresh()}
   },500);
