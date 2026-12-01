@@ -250,7 +250,7 @@
         const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
         if(type==='revenue'){
           const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
-          const duplicate=ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&(!client||!e.client||e.client===client));
+          const duplicate=ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
           if(!duplicate)add(totals,cur,amount);
         }
         if(type==='loan')add(totals,cur,amount);
@@ -539,8 +539,8 @@
     if(approvalInconsistencies.length)notices.push(`${approvalInconsistencies.length} approval record(s) inconsistent`);
     if(issues.length)notices.push(`${issues.length} invoice payment issue(s)`);
     if(paymentLedgerLoadError)notices.push('invoice payment ledger unavailable');
-    const statusLabel=`Financial Status: ${level} · ${typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'}${notices.length?' · '+notices.join(' · '):''}`;
     if(!cashVerified&&!notices.includes('opening cash balance not verified'))notices.push('opening cash balance not verified');
+    const statusLabel=`Financial Status: ${level} · ${typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'}${notices.length?' · '+notices.join(' · '):''}`;
     const text=q('fdStatusText');
     if(text)text.textContent=statusLabel;
     // Keep reconciliation information in the existing financial-status notification.
