@@ -2,29 +2,22 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const compact=fs.readFileSync(path.join(__dirname,'..','js','receivables-compact-v1.js'),'utf8');
-const recovery=fs.readFileSync(path.join(__dirname,'..','js','receivables-recovery-v1.js'),'utf8');
+const layout=fs.readFileSync(path.join(__dirname,'..','js','receivables-card-layout-v1.js'),'utf8');
+const dashboard=fs.readFileSync(path.join(__dirname,'..','js','financial-dashboard-v16.js'),'utf8');
 const index=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 
-assert.match(compact,/\.rr-list \.rr-row:nth-child\(n\+4\)\{display:none!important\}/);
-assert.match(compact,/\.rr-expanded\) > \[data-receivables-recovery="v2"\] ~ div/);
-assert.match(compact,/const root=r\.querySelector\('\[data-receivables-recovery="v2"\]'\)/);
-assert.match(compact,/grid-template-columns','repeat\(2,minmax\(0,1fr\)\)'/);
-assert.match(compact,/@media\(max-width:760px\)/);
-assert.match(compact,/View more · '\+rows\.length\+' open items/);
-assert.match(compact,/touch-action:manipulation/);
-assert.match(compact,/aria-expanded/);
-assert.match(compact,/document\.addEventListener\('click',activate,true\)/);
-assert.match(compact,/document\.addEventListener\('pointerup',activate,true\)/);
-assert.match(compact,/rr-toggle-icon/);
-assert.ok(compact.includes("api.expanded?'Show less'"));
-assert.match(compact,/including unpaid balances carried forward from previous months/);
-assert.match(compact,/Fully settled invoices are excluded from outstanding receivables/);
-assert.match(compact,/if\(button\.innerHTML!==buttonHtml\)button\.innerHTML=buttonHtml/);
-assert.match(recovery,/\.lte\('payment_date',end\)/);
-assert.match(recovery,/const receivableRows=rows\.filter\(r=>r\.status!=='Proforma Outstanding'\)/);
-assert.match(recovery,/receivableRows\.length\+' open item'/);
-assert.match(recovery,/rows\.sort\(\(a,b\)=>String\(b\.date\|\|'\'\)\.localeCompare\(String\(a\.date\|\|'\'\)\)/);
-assert.match(recovery,/date:i\.invoice_date\|\|''/);
-assert.match(recovery,/date:t\.date\|\|''/);
-assert.match(index,/receivables-compact-v1\.js\?v=20261101compact7/);
-console.log('Receivables compact layout + expandable historical open items: PASS');
+// V16 is the sole data/calculation owner for receivables. The compact module
+// only balances the receivables and obligations cards; the layout module only
+// styles V16 rows. The retired recovery renderer must not be injected.
+assert.match(compact,/function alignCards\(\)/);
+assert.match(compact,/data-receivables-obligations-balanced/);
+assert.match(compact,/MutationObserver/);
+assert.match(layout,/\[data-v16-kind\]/);
+assert.match(layout,/grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+assert.match(dashboard,/function allReceivables\(\)/);
+assert.match(dashboard,/function allProformaCommitments\(\)/);
+assert.match(dashboard,/ISSUED PROFORMAS · PIPELINE ONLY · EXCLUDED FROM RECEIVABLES/);
+assert.doesNotMatch(index,/receivables-recovery-v1\.js/);
+assert.match(index,/receivables-card-layout-v1\.js/);
+assert.match(index,/receivables-compact-v1\.js/);
+console.log('Receivables single-owner calculations + compact responsive layout: PASS');
