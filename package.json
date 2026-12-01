@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build": "node tests/financial-dashboard-v16.test.js && node tests/receivables-compact-v1.test.js && mkdir -p www"
+    "build": "node tests/financial-dashboard-v16.test.js && node tests/receivables-compact-v1.test.js && node tests/finance-refresh-coordinator-v1.test.mjs && mkdir -p www"
   },
   "dependencies": {
     "@capacitor/android": "7.4.4",
