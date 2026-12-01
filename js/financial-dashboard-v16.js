@@ -10,7 +10,13 @@
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[c]));
   const date=v=>String(v||'').slice(0,10);
   const add=(o,c,v)=>{c=c||'TZS';o[c]=(o[c]||0)+num(v);return o;};
-  const approved=t=>String(t?.status||(t?.is_approved?'approved':'pending')).toLowerCase()==='approved';
+  const approved=t=>{
+    const status=String(t?.status||'').toLowerCase();
+    const approval=String(t?.approval_status||'').toLowerCase();
+    return status==='approved' &&
+      (t?.is_approved===undefined||t?.is_approved===null||t.is_approved===true) &&
+      (!approval||approval==='approved');
+  };
   const money=(c,v)=>`${c||'TZS'} ${num(v).toLocaleString()}`;
   const short=n=>{n=num(n);return Math.abs(n)>=1e9?(n/1e9).toFixed(1).replace('.0','')+'B':Math.abs(n)>=1e6?(n/1e6).toFixed(1).replace('.0','')+'M':Math.abs(n)>=1e3?(n/1e3).toFixed(1).replace('.0','')+'K':n.toLocaleString()};
   const moneyLines=(byCur,compact=true)=>{
@@ -111,19 +117,26 @@
   // commitments, but remain excluded from recognised revenue and period KPIs.
   function allReceivables(){
     const end=localToday(),{invoices,manual}=data(),rows=[];
-    invoices.filter(i=>{
-      const type=String(i.invoice_type||'tax').toLowerCase(),status=String(i.status||'').toLowerCase();
-      const activeTax=validTax(i);
-      const issuedProforma=type==='proforma'&&status==='issued';
-      return (activeTax||issuedProforma)&&date(i.invoice_date)<=end;
-    }).forEach(i=>{
+    // Only issued tax invoices are legal/accounting receivables. Proformas are
+    // pipeline commitments and are displayed separately below.
+    invoices.filter(i=>validTax(i)&&date(i.invoice_date)<=end).forEach(i=>{
       const total=num(i.total_due),paid=invoicePaidTotal(i),outstanding=Math.max(0,total-paid);
-      if(outstanding>.01)rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',revenue:total,paid,outstanding,status:String(i.invoice_type||'').toLowerCase()==='proforma'?'Proforma Outstanding':paymentIntegrity(i).needsReconciliation?'Needs Reconciliation':paid>0?'Part Paid':'Unpaid'});
+      if(outstanding>.01)rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',dueDate:date(i.due_date),revenue:total,paid,outstanding,status:paymentIntegrity(i).needsReconciliation?'Needs Reconciliation':paid>0?'Part Paid':'Unpaid'});
     });
     manual.filter(t=>approved(t)&&t.client_receivable&&date(t.date)<=end).forEach(t=>{
       const outstanding=Math.max(0,num(t.outstanding_amount));if(outstanding<=.01)return;
-      rows.push({kind:'manual',id:t.id,client:t.receivable_client_name||t.counterparty||'Unknown client',matter:t.receivable_matter_ref||t.description||'General / Unlinked',source:t.reference||'—',currency:t.currency||'TZS',revenue:num(t.agreed_amount||t.amount),paid:num(t.amount),outstanding,status:'Part Paid'});
+      rows.push({kind:'manual',id:t.id,client:t.receivable_client_name||t.counterparty||'Unknown client',matter:t.receivable_matter_ref||t.description||'General / Unlinked',source:t.reference||'—',currency:t.currency||'TZS',dueDate:'',revenue:num(t.agreed_amount||t.amount),paid:num(t.amount),outstanding,status:'Part Paid'});
     });
+    return rows.sort((a,b)=>b.outstanding-a.outstanding);
+  }
+
+  function allProformaCommitments(){
+    const end=localToday(),{invoices}=data(),rows=[];
+    invoices.filter(i=>String(i.invoice_type||'').toLowerCase()==='proforma'&&String(i.status||'').toLowerCase()==='issued'&&date(i.invoice_date)<=end)
+      .forEach(i=>{
+        const total=num(i.total_due),paid=invoicePaidTotal(i),outstanding=Math.max(0,total-paid);
+        if(outstanding>.01)rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',revenue:total,paid,outstanding,status:'Proforma Commitment'});
+      });
     return rows.sort((a,b)=>b.outstanding-a.outstanding);
   }
 
@@ -222,9 +235,9 @@
     const {start,end}=bounds(),{manual,invoices}=data();
     const previous=new Date(start+'T00:00:00');previous.setDate(previous.getDate()-1);
     const prior=previous.getFullYear()+'-'+String(previous.getMonth()+1).padStart(2,'0')+'-'+String(previous.getDate()).padStart(2,'0');
-    // Verified firm cash/bank opening balance as at 1 July 2026.
-    // This is a cash balance, not revenue, and must be added exactly once.
-    const openingDate='2026-07-01',openingCash={TZS:2800000};
+    // No verified opening cash/bank balance is configured in the source data.
+    // Calculate recorded movements for reconciliation, but never present them
+    // as a closing cash balance or add a hard-coded opening amount.
     const through=limit=>{
       const totals={TZS:0},ledgerEvents=[];
       invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
@@ -241,26 +254,26 @@
         if(type==='loan')add(totals,cur,amount);
         if(type==='expenditure'||type==='drawing')add(totals,cur,-amount);
       });
-      if(limit>=openingDate)add(totals,'TZS',openingCash.TZS);
       return totals;
     };
     const openingByCur=through(prior);
-    if(prior<openingDate&&end>=openingDate)add(openingByCur,'TZS',openingCash.TZS);
     const closingByCur=through(end),inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
     manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>add(inflowsByCur,t.currency,t.amount));
-    return {openingByCur,closingByCur,inflowsByCur,outflowsByCur,start,end,openingBalanceConfigured:false};
+    return {openingByCur,closingByCur,inflowsByCur,outflowsByCur,start,end,openingBalanceConfigured:false,reconciliationPending:true};
   }
 
   // Cash Available is the cumulative closing cash balance, not merely this
   // month's net movement. The previous closing balance carries forward.
   // Payroll and the separate Expenses Module remain excluded by policy.
   function metrics(){
-    const rows=periodClientRows(),revenue=totals(rows,'revenue'),collected=periodCollections(),newReceivables=totals(rows,'outstanding'),expenses=periodExpenses(),cash=cashPosition(),cashAvailable=cash.closingByCur;
-    return {rows,revenue,collected,newReceivables,expenses,cash,cashAvailable,totalReceivables:totals(allReceivables(),'outstanding')};
+    const rows=periodClientRows(),revenue=totals(rows,'revenue'),collected=periodCollections(),newReceivables=totals(rows,'outstanding'),expenses=periodExpenses(),cash=cashPosition();
+    const cashAvailable=cash.openingBalanceConfigured&&!cash.reconciliationPending?cash.closingByCur:null;
+    return {rows,revenue,collected,newReceivables,expenses,cash,cashAvailable,totalReceivables:totals(allReceivables(),'outstanding'),proformaPipeline:totals(allProformaCommitments(),'outstanding')};
   }
 
   function card(title,values,color,note,detailTarget){
-    return `<div role="button" tabindex="0" data-finance-detail="${esc(detailTarget)}" aria-expanded="false" aria-label="View ${esc(title.toLowerCase())} breakdown" onclick="window.MOLMSFinanceV16&&window.MOLMSFinanceV16.showDetails('${esc(detailTarget)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" style="display:block!important;visibility:visible!important;min-width:0;background:#fff;border:1px solid #e4e7ec;border-radius:12px;padding:16px;box-shadow:0 2px 8px rgba(16,24,40,.05);box-sizing:border-box;cursor:pointer"><div style="font-size:11px;font-weight:800;color:#667085;margin-bottom:5px;letter-spacing:.25px">${esc(title)}</div>${moneyLines(values).map((l,i)=>`<div style="font-size:${i?'13px':'25px'};font-weight:900;line-height:1.25;color:${color}">${esc(l.text)}</div>`).join('')}<div style="font-size:11px;color:#667085;margin-top:6px;line-height:1.4">${esc(note)}</div><div style="font-size:11px;font-weight:750;color:#1d4ed8;margin-top:9px">View breakdown ↗</div></div>`;
+    const display=values===null?'<div style="font-size:19px;font-weight:900;line-height:1.25;color:#b45309">NOT RECONCILED</div>':moneyLines(values).map((l,i)=>`<div style="font-size:${i?'13px':'25px'};font-weight:900;line-height:1.25;color:${color}">${esc(l.text)}</div>`).join('');
+    return `<div role="button" tabindex="0" data-finance-detail="${esc(detailTarget)}" aria-expanded="false" aria-label="View ${esc(title.toLowerCase())} breakdown" onclick="window.MOLMSFinanceV16&&window.MOLMSFinanceV16.showDetails('${esc(detailTarget)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" style="display:block!important;visibility:visible!important;min-width:0;background:#fff;border:1px solid #e4e7ec;border-radius:12px;padding:16px;box-shadow:0 2px 8px rgba(16,24,40,.05);box-sizing:border-box;cursor:pointer"><div style="font-size:11px;font-weight:800;color:#667085;margin-bottom:5px;letter-spacing:.25px">${esc(title)}</div>${display}<div style="font-size:11px;color:#667085;margin-top:6px;line-height:1.4">${esc(note)}</div><div style="font-size:11px;font-weight:750;color:#1d4ed8;margin-top:9px">View breakdown ↗</div></div>`;
   }
   function detailRows(title,items){
     return `<section style="min-width:0"><h4 style="margin:0 0 8px;font-size:12px;color:#475467;text-transform:uppercase;letter-spacing:.45px">${esc(title)}</h4><div style="border:1px solid #eaecf0;border-radius:10px;overflow:hidden">${items.map((item,i)=>`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:10px 12px;background:${i%2?'#fff':'#f9fafb'};border-bottom:${i===items.length-1?'0':'1px solid #eaecf0'}"><span style="font-size:12px;color:#475467;line-height:1.45">${esc(item.label)}</span><span style="font-size:12px;font-weight:750;color:#101828;text-align:right">${moneyLines(item.value||{TZS:0}).map(x=>esc(x.text)).join('<br>')}</span></div>`).join('')}</div></section>`;
@@ -286,12 +299,11 @@
       {label:'Partner drawings and allowances (still deducted from cash)',value:parts.partnerDrawings},
       {label:'Loan principal repayments (still deducted from cash)',value:parts.loanRepayments}
     ]);
-    else content=detailRows('Cash position',[
-      {label:'Opening cash carried forward',value:m.cash.openingByCur},
-      {label:'Money received this month',value:m.cash.inflowsByCur},
-      {label:'Money spent this month',value:negateTotals(m.cash.outflowsByCur)},
-      {label:'CASH AVAILABLE',value:m.cashAvailable}
-    ]);
+    else content=detailRows('Recorded cash movements (not a reconciled balance)',[
+      {label:'Recorded cash movements before selected period',value:m.cash.openingByCur},
+      {label:'Money received in selected period',value:m.cash.inflowsByCur},
+      {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
+    ])+`<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">A verified opening cash/bank balance has not been configured. The dashboard therefore withholds a Cash Available figure until the opening balance is reconciled against the cashbook and bank records.</div>`;
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
     panel.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px"><div><div style="font-size:14px;font-weight:800;color:#101828">${which==='revenue'?'Revenue details':which==='expenses'?'Expense details':'Cash available details'}</div><div style="font-size:11px;color:#667085;margin-top:3px">${esc(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period')} · figures grouped by currency</div></div><button type="button" data-close-finance-details style="border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;color:#344054;cursor:pointer">Close ×</button></div><div class="fd-detail-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${content}</div><div style="font-size:10px;color:#667085;margin-top:10px">Figures use the selected-period financial rules. Currency totals remain separate. Partner drawings, allowances and loan principal repayments reduce cash but are excluded from operating expenses.</div><style>@media(max-width:650px){#fdKpiDetailsPanel .fd-detail-grid{grid-template-columns:1fr!important}}</style>`;
@@ -361,16 +373,17 @@
     const styleId='molms-financial-kpi-layout-v4';
     if(!document.getElementById(styleId)){const style=document.createElement('style');style.id=styleId;style.textContent='#page-findash div:has(> #fdKpiRow){display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;flex:1 1 100%!important;align-self:stretch!important;justify-self:stretch!important}#page-findash #fdKpiRow{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px!important;align-items:stretch!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;padding:14px 20px!important;margin:0!important;flex:1 1 100%!important;align-self:stretch!important;justify-self:stretch!important;grid-column:1/-1!important}#page-findash #fdKpiRow>*{display:block!important;visibility:visible!important;min-width:0!important;width:100%!important;max-width:none!important;height:100%!important;margin:0!important;box-sizing:border-box!important}#page-findash #fdKpiRow>div:nth-child(3){display:block!important;visibility:visible!important;opacity:1!important}';document.head.appendChild(style)}
     host.innerHTML=[
-      card('TOTAL REVENUE',m.revenue,'#16803d',`Agreed and invoiced fees · ${label}`,'revenue'),
-      card('TOTAL EXPENSES',m.expenses,'#b42318',`Recorded operating expenses · ${label}`,'expenses'),
-      card('CASH AVAILABLE',m.cashAvailable||{TZS:0},num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Includes previous months' closing balance · ${label}`,'cash')
+      card('TOTAL REVENUE',m.revenue,'#16803d',`Issued tax invoice totals + approved manual revenue · ${label}`,'revenue'),
+      card('TOTAL EXPENSES',m.expenses,'#b42318',`Approved operating expenses; drawings and loan principal excluded · ${label}`,'expenses'),
+      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',m.cashAvailable?`Verified opening balance + recorded cash movements · ${label}`:`Opening balance not verified; cash position withheld · ${label}`,'cash')
     ].join('');
     applyExecutiveSnapshotLayout();
   }
 
   function renderReceivables(){
-    const host=q('fdReceivablesCardV1')||q('fdReceivablesCardV2');if(!host)return;const rows=allReceivables(),tot=totals(rows,'outstanding');
-    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:7px"><div><div style="font-size:11px;font-weight:800;color:var(--navy)">TOTAL CLIENT RECEIVABLES</div>${moneyLines(tot,false).map((l,i)=>`<div style="font-size:${i?'13px':'21px'};font-weight:900;color:#b45309;margin-top:2px">${esc(l.text)}</div>`).join('')}<div style="font-size:10px;color:var(--muted);margin-top:2px">All open recognised balances as at ${esc(localToday())}</div></div><div style="font-size:9px;color:var(--muted);text-align:right">${rows.length} source${rows.length===1?'':'s'} · live position</div></div><div>${rows.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:minmax(110px,1fr) repeat(3,minmax(95px,.6fr));gap:9px;align-items:center;border:0;border-top:1px solid var(--border);padding:7px 2px;background:transparent;text-align:left;cursor:pointer;color:var(--navy)"><span style="font-size:11px;font-weight:800">${esc(r.client)}<small style="display:block;color:var(--muted);font-weight:400">${esc(r.source)}</small></span><span style="font-size:10px;text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="font-size:10px;text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="font-size:10px;text-align:right;color:#b42318">Outstanding<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')||'<div style="font-size:11px;color:var(--muted);padding:7px 0">No open receivables as at this date.</div>'}</div>`;
+    const host=q('fdReceivablesCardV1')||q('fdReceivablesCardV2');if(!host)return;
+    const rows=allReceivables(),tot=totals(rows,'outstanding'),proformas=allProformaCommitments(),pipeline=totals(proformas,'outstanding');
+    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:7px"><div><div style="font-size:11px;font-weight:800;color:var(--navy)">TOTAL CLIENT RECEIVABLES</div>${moneyLines(tot,false).map((l,i)=>`<div style="font-size:${i?'13px':'21px'};font-weight:900;color:#b45309;margin-top:2px">${esc(l.text)}</div>`).join('')}<div style="font-size:10px;color:var(--muted);margin-top:2px">Open issued tax-invoice and approved manual receivables as at ${esc(localToday())}</div></div><div style="font-size:9px;color:var(--muted);text-align:right">${rows.length} open item${rows.length===1?'':'s'}</div></div><div>${rows.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:minmax(110px,1fr) repeat(3,minmax(95px,.6fr));gap:9px;align-items:center;border:0;border-top:1px solid var(--border);padding:7px 2px;background:transparent;text-align:left;cursor:pointer;color:var(--navy)"><span style="font-size:11px;font-weight:800">${esc(r.client)}<small style="display:block;color:var(--muted);font-weight:400">${esc(r.source)}</small></span><span style="font-size:10px;text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="font-size:10px;text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="font-size:10px;text-align:right;color:#b42318">Outstanding<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')||'<div style="font-size:11px;color:var(--muted);padding:7px 0">No open tax-invoice or manual receivables.</div>'}</div>${proformas.length?`<div style="margin-top:12px;padding-top:9px;border-top:1px dashed var(--border)"><div style="font-size:10px;font-weight:800;color:var(--muted)">ISSUED PROFORMAS · PIPELINE ONLY · EXCLUDED FROM RECEIVABLES</div>${moneyLines(pipeline,false).map(x=>`<div style="font-size:12px;font-weight:800;color:#667085;margin-top:4px">${esc(x.text)}</div>`).join('')}${proformas.map(r=>`<button data-v16-kind="invoice" data-v16-id="${esc(r.id)}" style="width:100%;border:0;border-top:1px dashed var(--border);padding:6px 2px;background:transparent;text-align:left;font-size:10px;color:var(--muted);cursor:pointer">${esc(r.client)} · ${esc(r.source)} · ${money(r.currency,r.outstanding)}</button>`).join('')}</div>`:''}`;
     host.onclick=e=>{const b=e.target.closest('[data-v16-kind]');if(b&&typeof fdOpenReceivableSourceV2==='function')fdOpenReceivableSourceV2(b.dataset.v16Kind,b.dataset.v16Id)};
   }
 
@@ -411,22 +424,30 @@
   }
 
   function renderCollectionHealth(){
-    const host=q('fdClientMatterRevenueV2');if(!host)return;const rows=periodClientRows(),rev=totals(rows,'revenue'),paid=totals(rows,'paid'),due=totals(rows,'outstanding'),ratio=num(rev.TZS)?Math.round(num(paid.TZS)/num(rev.TZS)*100):0;
+    const host=q('fdClientMatterRevenueV2');if(!host)return;const rows=periodClientRows(),rev=totals(rows,'revenue'),paid=totals(rows,'paid'),due=totals(rows,'outstanding'),ratio=num(rev.TZS)?Math.round(num(paid.TZS)/num(rev.TZS)*100):0,usdRatio=num(rev.USD)?Math.round(num(paid.USD)/num(rev.USD)*100):0;
     const open=rows.filter(r=>r.outstanding>.01),clients=new Set(open.map(r=>`${r.client}|${r.currency}`)).size;
-    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div style="font-size:12px;font-weight:900;color:var(--navy)">COLLECTION HEALTH</div><div style="font-size:9px;color:var(--muted);margin-top:2px">How effectively recognised fees are being collected</div></div><div style="font-size:24px;font-weight:900;color:${ratio>=80?'#16803c':ratio>=60?'#b45309':'#b42318'}">${ratio}%</div></div><div style="height:7px;background:#e5e7eb;border-radius:8px;margin:10px 0"><div style="height:100%;width:${ratio}%;background:${ratio>=80?'#16803c':ratio>=60?'#d97706':'#b42318'};border-radius:8px"></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:10px;margin-bottom:8px"><div>Recognised<br><b>${money('TZS',rev.TZS)}</b></div><div>Collected<br><b style="color:#16803c">${money('TZS',paid.TZS)}</b></div><div>Outstanding<br><b style="color:#b42318">${money('TZS',due.TZS)}</b></div></div><div style="font-size:9px;color:var(--muted);margin-bottom:5px">${clients} client${clients===1?'':'s'} with open selected-period balances${num(due.USD)?` · USD ${num(due.USD).toLocaleString()} also outstanding`:''}</div>${open.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:1fr repeat(3,minmax(74px,.55fr));gap:7px;border:0;border-top:1px solid var(--border);background:transparent;padding:7px 0;text-align:left;cursor:pointer;font-size:10px"><b>${esc(r.client)}</b><span style="text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="text-align:right;color:#b42318">Due<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')}`;
+    host.innerHTML=`<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div style="font-size:12px;font-weight:900;color:var(--navy)">COLLECTION HEALTH</div><div style="font-size:9px;color:var(--muted);margin-top:2px">Settlement performance · TZS status basis; USD shown separately</div></div><div style="font-size:24px;font-weight:900;color:${ratio>=80?'#16803c':ratio>=60?'#b45309':'#b42318'}">${ratio}%</div></div><div style="height:7px;background:#e5e7eb;border-radius:8px;margin:10px 0"><div style="height:100%;width:${ratio}%;background:${ratio>=80?'#16803c':ratio>=60?'#d97706':'#b42318'};border-radius:8px"></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:10px;margin-bottom:8px"><div>Recognised<br><b>${money('TZS',rev.TZS)}</b></div><div>Collected<br><b style="color:#16803c">${money('TZS',paid.TZS)}</b></div><div>Outstanding<br><b style="color:#b42318">${money('TZS',due.TZS)}</b></div></div><div style="font-size:9px;color:var(--muted);margin-bottom:5px">${clients} client${clients===1?'':'s'} with open selected-period balances${num(rev.USD)?` · USD settlement ${usdRatio}%`:''}${num(due.USD)?` · USD ${num(due.USD).toLocaleString()} outstanding`:''}</div>${open.map(r=>`<button data-v16-kind="${r.kind}" data-v16-id="${esc(r.id)}" style="width:100%;display:grid;grid-template-columns:1fr repeat(3,minmax(74px,.55fr));gap:7px;border:0;border-top:1px solid var(--border);background:transparent;padding:7px 0;text-align:left;cursor:pointer;font-size:10px"><b>${esc(r.client)}</b><span style="text-align:right">Agreed<br><b>${money(r.currency,r.revenue)}</b></span><span style="text-align:right;color:#16803c">Paid<br><b>${money(r.currency,r.paid)}</b></span><span style="text-align:right;color:#b42318">Due<br><b>${money(r.currency,r.outstanding)}</b></span></button>`).join('')}`;
     host.onclick=e=>{const b=e.target.closest('[data-v16-kind]');if(b&&typeof fdOpenReceivableSourceV2==='function')fdOpenReceivableSourceV2(b.dataset.v16Kind,b.dataset.v16Id)};
   }
 
   function renderAttention(){
-    const host=q('fdAlerts');if(!host)return;const {invoices}=data(),{start,end}=bounds(),rows=[];
-    invoices.filter(i=>date(i.invoice_date)>=start&&date(i.invoice_date)<=end).forEach(i=>{const type=String(i.invoice_type||'').toLowerCase(),st=String(i.status||'').toLowerCase();if(type==='proforma'&&st==='issued')rows.push({client:i.client_name,amount:num(i.total_due),currency:i.currency||'TZS',label:'Proforma awaiting agreement'});else if(validTax(i)){const due=Math.max(0,num(i.total_due)-invoicePaidAsOf(i,end));if(due>.01)rows.push({client:i.client_name,amount:due,currency:i.currency||'TZS',label:'Collection required'})}});
-    periodClientRows().filter(r=>r.kind==='manual'&&r.outstanding>.01).forEach(r=>rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:'Part payment outstanding'}));
-    host.innerHTML=`<div style="font-size:11px;font-weight:800;color:${rows.length?'#b45309':'#16803c'}">${rows.length} item${rows.length===1?'':'s'} require follow-up</div>${rows.slice(0,4).map(r=>`<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:6px"><span style="font-size:10px"><b>${esc(r.client||'Unknown client')}</b><br><small style="color:var(--muted)">${esc(r.label)}</small></span><b style="font-size:10px;color:#b42318">${money(r.currency,r.amount)}</b></div>`).join('')}<div style="font-size:9px;color:var(--muted);margin-top:5px">Open “View All” for totals, payments, balances and source records.</div>`;
+    const host=q('fdAlerts');if(!host)return;
+    const today=localToday(),rows=[];
+    allReceivables().forEach(r=>{
+      if(r.kind==='manual'){rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:'Manual client balance · follow up'});return;}
+      const dueDate=date(r.dueDate),days=dueDate?Math.round((new Date(dueDate+'T00:00:00')-new Date(today+'T00:00:00'))/86400000):null;
+      if(days===null)rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:'Outstanding · due date not recorded'});
+      else if(days<0)rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:`Overdue by ${Math.abs(days)} day(s)`});
+      else if(days===0)rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:'Due today'});
+      else if(days<=7)rows.push({client:r.client,amount:r.outstanding,currency:r.currency,label:`Due in ${days} day(s)`});
+    });
+    rows.sort((a,b)=>a.label.startsWith('Overdue')?-1:b.label.startsWith('Overdue')?1:a.amount-b.amount);
+    host.innerHTML=`<div style="font-size:11px;font-weight:800;color:${rows.length?'#b45309':'#16803c'}">${rows.length} item${rows.length===1?'':'s'} require follow-up</div>${rows.slice(0,5).map(r=>`<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:6px"><span style="font-size:10px"><b>${esc(r.client||'Unknown client')}</b><br><small style="color:var(--muted)">${esc(r.label)}</small></span><b style="font-size:10px;color:#b42318">${money(r.currency,r.amount)}</b></div>`).join('')||'<div style="font-size:10px;color:var(--muted);padding-top:6px">No overdue or near-due receivables.</div>'}<div style="font-size:9px;color:var(--muted);margin-top:5px">Only overdue, due-today, due-soon and un-dated open balances are listed. Not-yet-due invoices are not treated as overdue.</div>`;
   }
 
   function vatRecognitionDate(i){
     const firstReceipt=receipts(i)
-      .filter(r=>num(r.cash)+num(r.wht)>0&&r.date)
+      .filter(r=>!r.estimated&&num(r.cash)+num(r.wht)>0&&r.date)
       .map(r=>r.date)
       .sort()[0];
     return firstReceipt||date(i.invoice_date);
@@ -490,7 +511,7 @@
   }
 
   function renderStatus(){
-    const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0,cashVerified=!!m.cashAvailable&&!m.cashAvailable.reconciliationPending&&Number.isFinite(Number(m.cashAvailable.TZS)),cash=cashVerified?num(m.cashAvailable.TZS):null;
+    const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0,cashVerified=!!m.cash.openingBalanceConfigured&&!m.cash.reconciliationPending&&!paymentLedgerLoadError&&!!m.cashAvailable&&Number.isFinite(Number(m.cashAvailable.TZS)),cash=cashVerified?num(m.cashAvailable.TZS):null;
     const {start,end}=bounds(),{manual}=data();
     const activeManual=manual.filter(t=>{
       const d=date(t.date),type=String(t.tx_type||'').toLowerCase();
@@ -517,6 +538,7 @@
     if(issues.length)notices.push(`${issues.length} invoice payment issue(s)`);
     if(paymentLedgerLoadError)notices.push('invoice payment ledger unavailable');
     const statusLabel=`Financial Status: ${level} · ${typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'}${notices.length?' · '+notices.join(' · '):''}`;
+    if(!cashVerified&&!notices.includes('opening cash balance not verified'))notices.push('opening cash balance not verified');
     const text=q('fdStatusText');
     if(text)text.textContent=statusLabel;
     // Keep reconciliation information in the existing financial-status notification.
@@ -563,7 +585,7 @@
       dot.style.setProperty('border-color',color,'important');
       box.insertBefore(dot,box.firstChild);
     }
-    const intel=q('fdIntelligence');if(intel)intel.innerHTML=`<b>${level}:</b> ${Math.round(ratio*100)}% of TZS recognised revenue collected. ${cashVerified?`Cash available after carrying forward previous months is <b>${money('TZS',cash)}</b>. This is based on recorded dashboard transactions, not a bank-statement verification.`:'Cash available after expenses is <b>pending calculation</b>.'} ${notices.length?esc(notices.join('; '))+'.':''}`;
+    const intel=q('fdIntelligence');if(intel)intel.innerHTML=`<b>${level}:</b> ${Math.round(ratio*100)}% of TZS recognised revenue settled. ${cashVerified?`Cash available after carrying forward previous months is <b>${money('TZS',cash)}</b>.`:'Cash Available is withheld until the opening cash/bank balance is verified.'} ${notices.length?esc(notices.join('; '))+'.':''}`;
   }
 
   function render(){
@@ -685,9 +707,9 @@
     bridgedFdRenderKpi.__molmsV16ThreeCardBridge=true;
     window.fdRenderKpi=bridgedFdRenderKpi;
   }
-  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,render,refresh,showDetails,
+  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:19,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'cumulative closing cash: prior closing balance plus verified cash received and approved manual loans, less all approved manual expenditure and drawings; payroll and Expenses Module records excluded',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:20,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'cash available is withheld until a verified opening cash/bank balance is configured; recorded movements are shown separately; approved manual revenue/loans and invoice cash receipts less approved manual expenditure/drawings; payroll and Expenses Module records excluded',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
