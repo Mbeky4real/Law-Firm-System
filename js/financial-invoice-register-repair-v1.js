@@ -39,7 +39,7 @@ async function render(){
   const ledger={};payments.forEach(x=>{let t=ledger[x.invoice_id]||(ledger[x.invoice_id]={cash:0,wht:0});t.cash+=Number(x.cash_amount||0);t.wht+=Number(x.withholding_tax_amount||0);});
   all.forEach(r=>{let t=ledger[r.id];r.paid=t?t.cash:Number(r.amount_paid||0);r.wht=t?t.wht:Number(r.withholding_tax_amount||0);r.outstanding=Math.max(0,Number(r.total_due||0)-r.paid-r.wht);r.state=r.outstanding<=0?'Fully Paid':r.paid+r.wht>0?'Partially Paid':'Unpaid';});
   const open=all.filter(r=>r.outstanding>0).sort((a,b)=>String(a.invoice_date).localeCompare(String(b.invoice_date)));
-  paintReceivables(open,p.end);
+  // The live receivables card is rendered exclusively by Financial Dashboard V16.
   const month=all.filter(r=>r.invoice_date>=p.start&&r.invoice_date<=p.end);
   const sums={};month.forEach(r=>{let c=r.currency||'TZS';sums[c]=sums[c]||{total:0,paid:0,out:0};sums[c].total+=Number(r.total_due||0);sums[c].paid+=r.paid+r.wht;sums[c].out+=r.outstanding;});
   const summary=Object.keys(sums).map(c=>'<div style="display:inline-block;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin:6px 6px 8px 0;font-size:12px"><b>'+esc(c)+'</b> · Issued '+money(sums[c].total,c)+' · Paid incl. WHT '+money(sums[c].paid,c)+' · Balance due '+money(sums[c].out,c)+'</div>').join('');
