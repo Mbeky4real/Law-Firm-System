@@ -1,41 +1,50 @@
 (function molmsFinanceRefreshCoordinator(){
   'use strict';
   if(window.MOLMSFinanceRefreshCoordinatorV1)return;
-  const api=window.MOLMSFinanceRefreshCoordinatorV1={version:1,busy:false,lastReason:null};
-  let scheduled=false;
+  const api=window.MOLMSFinanceRefreshCoordinatorV1={version:2,busy:false,lastReason:null};
+  let scheduled=false,pendingReason=null,baseDashboardRefresh=null;
 
   function schedule(reason){
-    api.lastReason=reason||'manual';
+    pendingReason=reason||'manual';
     if(scheduled)return;
     scheduled=true;
     window.setTimeout(async function(){
       scheduled=false;
-      await refreshAll(api.lastReason);
+      const next=pendingReason;pendingReason=null;
+      await refreshAll(next);
     },180);
   }
 
-  async function refreshAll(reason){
-    if(api.busy)return;
-    api.busy=true;
+  async function refreshViews(reason){
     const jobs=[];
+    if(typeof window.invLoadSavedList==='function')jobs.push(window.invLoadSavedList());
+    if(window.MOLMSInvoiceRegisterRepairV1&&typeof window.MOLMSInvoiceRegisterRepairV1.refresh==='function')
+      jobs.push(window.MOLMSInvoiceRegisterRepairV1.refresh());
+    if(window.MOLMSFinanceV16&&typeof window.MOLMSFinanceV16.refresh==='function')
+      jobs.push(window.MOLMSFinanceV16.refresh());
+    if(window.MOLMSFinanceReconciliationV1&&typeof window.MOLMSFinanceReconciliationV1.refresh==='function')
+      jobs.push(window.MOLMSFinanceReconciliationV1.refresh());
+    const results=await Promise.allSettled(jobs);
+    const failures=results.filter(x=>x.status==='rejected');
+    if(failures.length)console.warn('[MOLMS finance refresh] One or more finance views did not refresh:',reason,failures);
+    api.lastRefreshAt=new Date().toISOString();
+    api.lastRefreshReason=reason||'manual';
+    api.lastRefreshCount=jobs.length;
+    return {reason:api.lastRefreshReason,refreshed:jobs.length,failures:failures.length};
+  }
+
+  async function refreshAll(reason){
+    if(api.busy){pendingReason=reason||'queued';return {queued:true};}
+    api.busy=true;
     try{
-      // The invoice list and KPI are owned by the Invoice module.
-      if(typeof window.invLoadSavedList==='function')jobs.push(window.invLoadSavedList());
-      // The invoice register and receivables views are independent consumers.
-      if(window.MOLMSInvoiceRegisterRepairV1&&typeof window.MOLMSInvoiceRegisterRepairV1.refresh==='function'){
-        jobs.push(window.MOLMSInvoiceRegisterRepairV1.refresh());
-      }
-      if(window.MOLMSReceivablesRecoveryV1&&typeof window.MOLMSReceivablesRecoveryV1.refresh==='function'){
-        jobs.push(window.MOLMSReceivablesRecoveryV1.refresh());
-      }
-      const results=await Promise.allSettled(jobs);
-      const failures=results.filter(x=>x.status==='rejected');
-      if(failures.length)console.warn('[MOLMS finance refresh] One or more views did not refresh:',reason,failures);
-      api.lastRefreshAt=new Date().toISOString();
-      api.lastRefreshReason=reason||'manual';
-      api.lastRefreshCount=jobs.length;
-      return {reason:api.lastRefreshReason,refreshed:jobs.length,failures:failures.length};
-    }finally{api.busy=false;}
+      // Reload the canonical dashboard data first; downstream cards render only
+      // after the source arrays have completed their refresh.
+      if(typeof baseDashboardRefresh==='function')await baseDashboardRefresh();
+      return await refreshViews(reason);
+    }finally{
+      api.busy=false;
+      if(pendingReason&&!scheduled)schedule(pendingReason);
+    }
   }
 
   function wrapMutation(name){
@@ -51,12 +60,14 @@
   }
 
   function install(){
-    ['invSaveDraft','invIssueInvoice','invSubmitPayment','invVoidInvoice','invDeleteDraft'].forEach(wrapMutation);
+    ['invSaveDraft','invIssueInvoice','invSubmitPayment','invVoidInvoice','invDeleteDraft',
+     'fdSaveManual','fdSetManualStatus','fdDeleteManual'].forEach(wrapMutation);
     const originalRefresh=window.fdRefresh;
     if(typeof originalRefresh==='function'&&!originalRefresh.__molmsFinanceRefreshWrapped){
+      baseDashboardRefresh=originalRefresh;
       const wrapped=async function(){
-        const result=await originalRefresh.apply(this,arguments);
-        await refreshAll('financial-dashboard-refresh');
+        const result=await baseDashboardRefresh.apply(this,arguments);
+        await refreshViews('financial-dashboard-refresh');
         return result;
       };
       wrapped.__molmsFinanceRefreshWrapped=true;
