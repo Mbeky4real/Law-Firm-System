@@ -101,7 +101,7 @@
       const revenue=num(i.total_due),paid=invoiceSettledAsOf(i,end),outstanding=Math.max(0,revenue-paid);
       rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',revenue,paid,outstanding,status:paymentIntegrity(i).needsReconciliation?'Needs Reconciliation':outstanding<=.01?'Paid':paid>0?'Part Paid':'Unpaid'});
     });
-    manual.filter(t=>approved(t)&&t.tx_type==='revenue'&&date(t.date)>=start&&date(t.date)<=end).forEach(t=>{
+    manual.filter(t=>approved(t)&&t.tx_type==='revenue'&&!t.receivable_parent_id&&date(t.date)>=start&&date(t.date)<=end).forEach(t=>{
       const paid=num(t.amount),revenue=t.client_receivable&&num(t.agreed_amount)>0?num(t.agreed_amount):paid;
       const hasOutstanding=t.outstanding_amount!==null&&t.outstanding_amount!==undefined&&t.outstanding_amount!=='';
       const outstanding=t.client_receivable?Math.max(0,hasOutstanding?num(t.outstanding_amount):revenue-paid):0;
@@ -236,35 +236,73 @@
     return out;
   }
 
+  // Ledger-derived balances are separated by currency and payment channel.
+  // Invoice cash is assigned to the bank account recorded on its invoice;
+  // WHT is settlement, not cash deposited. Manual transactions follow their
+  // recorded payment_method. Missing/unknown methods remain unallocated.
   function cashPosition(){
     const {start,end}=bounds(),{manual,invoices}=data();
     const previous=new Date(start+'T00:00:00');previous.setDate(previous.getDate()-1);
     const prior=previous.getFullYear()+'-'+String(previous.getMonth()+1).padStart(2,'0')+'-'+String(previous.getDate()).padStart(2,'0');
-    // No verified opening cash/bank balance is configured in the source data.
-    // Calculate recorded movements for reconciliation, but never present them
-    // as a closing cash balance or add a hard-coded opening amount.
+    const empty=()=>({bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}});
+    const apply=(state,channel,cur,amount)=>add(state[channel],cur,amount);
+    const accountNames={
+      'da880fe2-70dc-494a-99de-527102ba3231':'ABSA Bank Tanzania · TZS · 0216002571',
+      '92ad2505-e750-439f-88c7-05f7c7706ee9':'ABSA Bank Tanzania · USD · 0216004442'
+    };
+    const channelFor=method=>{
+      const m=String(method||'').toLowerCase().trim();
+      if(['bank transfer','bank','cheque','cheque deposit'].includes(m))return 'bank';
+      if(['cash','cash in hand'].includes(m))return 'cash';
+      if(['mobile money','mpesa','m-pesa','tigopesa','tigo pesa','airtel money','halopesa','halo pesa'].includes(m))return 'mobileMoney';
+      return 'unallocated';
+    };
     const through=limit=>{
-      const totals={TZS:0},ledgerEvents=[];
-      invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
-        add(totals,i.currency,r.cash);
-        if(r.cash>0)ledgerEvents.push({date:r.date,currency:i.currency||'TZS',amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
-      }));
+      const state=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>{
+        receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
+          const cur=i.currency||'TZS',accountId=i.bank_account_id||'';
+          // Invoice payment records are tied to the invoice's designated bank account.
+          if(accountId){
+            apply(state,'bank',cur,r.cash);
+            const key=accountId+'|'+cur;
+            if(!state.bankAccounts[key])state.bankAccounts[key]={accountId,label:accountNames[accountId]||('Bank account '+accountId),currency:cur,balance:0};
+            state.bankAccounts[key].balance+=r.cash;
+          }else apply(state,'unallocated',cur,r.cash);
+          if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+        });
+      });
       manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>{
         const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
+        const channel=channelFor(t.payment_method);
         if(type==='revenue'){
           const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
-          const duplicate=ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
-          if(!duplicate)add(totals,cur,amount);
+          const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
+          if(!duplicate)apply(state,channel,cur,amount);
+        }else if(type==='loan'){
+          apply(state,channel,cur,amount);
+        }else if(type==='expenditure'||type==='drawing'){
+          apply(state,channel,cur,-amount);
         }
-        if(type==='loan')add(totals,cur,amount);
-        if(type==='expenditure'||type==='drawing')add(totals,cur,-amount);
       });
-      return totals;
+      return state;
     };
-    const openingByCur=through(prior);
-    const closingByCur=through(end),inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
-    manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>add(inflowsByCur,t.currency,t.amount));
-    return {openingByCur,closingByCur,inflowsByCur,outflowsByCur,start,end,openingBalanceConfigured:false,reconciliationPending:true};
+    const openingState=through(prior),closingState=through(end);
+    const combine=state=>{
+      const out={TZS:0};
+      ['bank','cash','mobileMoney','unallocated'].forEach(channel=>Object.entries(state[channel]).forEach(([cur,value])=>add(out,cur,value)));
+      return out;
+    };
+    const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
+    manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled')
+      .forEach(t=>add(inflowsByCur,t.currency,t.amount));
+    return {
+      openingByCur:combine(openingState),closingByCur:combine(closingState),
+      openingChannels:openingState,closingChannels:closingState,
+      inflowsByCur,outflowsByCur,start,end,
+      openingBalanceConfigured:true,reconciliationPending:false,
+      balanceBasis:'Cumulative approved MOLMS ledger movements from the earliest available records; not independently bank-statement verified'
+    };
   }
 
   // Cash Available is the cumulative closing cash balance, not merely this
@@ -272,7 +310,7 @@
   // Payroll and the separate Expenses Module remain excluded by policy.
   function metrics(){
     const rows=periodClientRows(),revenue=totals(rows,'revenue'),collected=periodCollections(),newReceivables=totals(rows,'outstanding'),expenses=periodExpenses(),cash=cashPosition();
-    const cashAvailable=cash.openingBalanceConfigured&&!cash.reconciliationPending?cash.closingByCur:null;
+    const cashAvailable=cash.closingByCur;
     return {rows,revenue,collected,newReceivables,expenses,cash,cashAvailable,totalReceivables:totals(allReceivables(),'outstanding'),proformaPipeline:totals(allProformaCommitments(),'outstanding')};
   }
 
@@ -304,11 +342,24 @@
       {label:'Partner drawings and allowances (still deducted from cash)',value:parts.partnerDrawings},
       {label:'Loan principal repayments (still deducted from cash)',value:parts.loanRepayments}
     ]);
-    else content=detailRows('Recorded cash movements (not a reconciled balance)',[
-      {label:'Recorded cash movements before selected period',value:m.cash.openingByCur},
-      {label:'Money received in selected period',value:m.cash.inflowsByCur},
-      {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
-    ])+`<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">A verified opening cash/bank balance has not been configured. The dashboard therefore withholds a Cash Available figure until the opening balance is reconciled against the cashbook and bank records.</div>`;
+    else {
+      const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
+      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label+' · invoice-linked receipts only; manual bank transfers are not allocated to this account',value:{[a.currency]:a.balance}}));
+      const channelRows=[
+        {label:'Bank balances (invoice-linked receipts less recorded bank transfers)',value:channels.bank},
+        ...accountRows,
+        {label:'Cash in hand',value:channels.cash},
+        {label:'Mobile Money',value:channels.mobileMoney},
+        {label:'Unallocated / payment method missing',value:channels.unallocated},
+        {label:'TOTAL LEDGER-DERIVED FUNDS',value:m.cash.closingByCur}
+      ];
+      content=detailRows('Cumulative closing balances by payment channel',channelRows)+
+        detailRows('Selected-period cash movements',[
+          {label:'Money received in selected period',value:m.cash.inflowsByCur},
+          {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
+        ])+
+        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">These are cumulative balances derived from approved MOLMS ledger entries from the earliest available records. They are not independently verified bank-statement balances; opening balances before the available records are not established. Transactions with missing or unrecognised payment methods remain unallocated.</div>`;
+    }
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
     panel.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px"><div><div style="font-size:14px;font-weight:800;color:#101828">${which==='revenue'?'Revenue details':which==='expenses'?'Expense details':'Cash available details'}</div><div style="font-size:11px;color:#667085;margin-top:3px">${esc(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period')} · figures grouped by currency</div></div><button type="button" data-close-finance-details style="border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;color:#344054;cursor:pointer">Close ×</button></div><div class="fd-detail-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${content}</div><div style="font-size:10px;color:#667085;margin-top:10px">Figures use the selected-period financial rules. Currency totals remain separate. Partner drawings, allowances and loan principal repayments reduce cash but are excluded from operating expenses.</div><style>@media(max-width:650px){#fdKpiDetailsPanel .fd-detail-grid{grid-template-columns:1fr!important}}</style>`;
@@ -542,7 +593,7 @@
     if(approvalInconsistencies.length)notices.push(`${approvalInconsistencies.length} approval record(s) inconsistent`);
     if(issues.length)notices.push(`${issues.length} invoice payment issue(s)`);
     if(paymentLedgerLoadError)notices.push('invoice payment ledger unavailable');
-    if(!cashVerified&&!notices.includes('opening cash balance not verified'))notices.push('opening cash balance not verified');
+    if(paymentLedgerLoadError)notices.push('ledger balance unavailable');
     const statusLabel=`Financial Status: ${level} · ${typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'}${notices.length?' · '+notices.join(' · '):''}`;
     const text=q('fdStatusText');
     if(text)text.textContent=statusLabel;
@@ -695,7 +746,7 @@
         host.innerHTML=[
           card('TOTAL REVENUE',a.revenue||{TZS:0},'#16803d','Issued tax invoice totals + approved manual revenue · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'revenue'),
           card('TOTAL EXPENSES',a.expenses||{TZS:0},'#b42318','Approved operating expenses; partner drawings and loan principal repayments excluded · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'expenses'),
-          card('CASH AVAILABLE',a.cashAvailable,num(a.cashAvailable?.TZS)>=0?'#167244':'#b42318','Opening cash balance must be verified before a cash balance is shown · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'cash')
+          card('CASH AVAILABLE',a.cashAvailable,num(a.cashAvailable?.TZS)>=0?'#167244':'#b42318','Cumulative ledger-derived balance; channels and currencies shown separately · '+(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'),'cash')
         ].join('');
         host.setAttribute('data-molms-approved-kpi-snapshot','3-card-v2');
         applyExecutiveSnapshotLayout();
@@ -737,6 +788,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:20,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'cash available is withheld until a verified opening cash/bank balance is configured; recorded movements are shown separately; approved manual revenue/loans and invoice cash receipts less approved manual expenditure/drawings; payroll and Expenses Module records excluded',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:20,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'cumulative ledger-derived movements by currency and channel; invoice cash receipts assigned to invoice bank_account_id excluding WHT; approved manual transactions assigned by payment_method; unknown methods unallocated; payroll and Expenses Module excluded; not independently bank-statement verified',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
