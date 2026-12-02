@@ -342,11 +342,24 @@
       {label:'Partner drawings and allowances (still deducted from cash)',value:parts.partnerDrawings},
       {label:'Loan principal repayments (still deducted from cash)',value:parts.loanRepayments}
     ]);
-    else content=detailRows('Recorded cash movements (not a reconciled balance)',[
-      {label:'Recorded cash movements before selected period',value:m.cash.openingByCur},
-      {label:'Money received in selected period',value:m.cash.inflowsByCur},
-      {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
-    ])+`<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">A verified opening cash/bank balance has not been configured. The dashboard therefore withholds a Cash Available figure until the opening balance is reconciled against the cashbook and bank records.</div>`;
+    else {
+      const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
+      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label,value:{[a.currency]:a.balance}}));
+      const channelRows=[
+        {label:'Bank balances (invoice-linked receipts less recorded bank transfers)',value:channels.bank},
+        ...accountRows,
+        {label:'Cash in hand',value:channels.cash},
+        {label:'Mobile Money',value:channels.mobileMoney},
+        {label:'Unallocated / payment method missing',value:channels.unallocated},
+        {label:'TOTAL LEDGER-DERIVED FUNDS',value:m.cash.closingByCur}
+      ];
+      content=detailRows('Cumulative closing balances by payment channel',channelRows)+
+        detailRows('Selected-period cash movements',[
+          {label:'Money received in selected period',value:m.cash.inflowsByCur},
+          {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
+        ])+
+        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">These are cumulative balances derived from approved MOLMS ledger entries from the earliest available records. They are not independently verified bank-statement balances; opening balances before the available records are not established. Transactions with missing or unrecognised payment methods remain unallocated.</div>`;
+    }
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
     panel.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px"><div><div style="font-size:14px;font-weight:800;color:#101828">${which==='revenue'?'Revenue details':which==='expenses'?'Expense details':'Cash available details'}</div><div style="font-size:11px;color:#667085;margin-top:3px">${esc(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period')} · figures grouped by currency</div></div><button type="button" data-close-finance-details style="border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;color:#344054;cursor:pointer">Close ×</button></div><div class="fd-detail-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${content}</div><div style="font-size:10px;color:#667085;margin-top:10px">Figures use the selected-period financial rules. Currency totals remain separate. Partner drawings, allowances and loan principal repayments reduce cash but are excluded from operating expenses.</div><style>@media(max-width:650px){#fdKpiDetailsPanel .fd-detail-grid{grid-template-columns:1fr!important}}</style>`;
