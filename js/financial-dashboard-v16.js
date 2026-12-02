@@ -248,7 +248,7 @@
     const apply=(state,channel,cur,amount)=>add(state[channel],cur,amount);
     const accountNames={
       'da880fe2-70dc-494a-99de-527102ba3231':'ABSA Bank Tanzania · TZS · 0216002571',
-      '92ad2505-e750-439f-88c7-c07f7706ee9':'ABSA Bank Tanzania · USD · 0216004442'
+      '92ad2505-e750-439f-88c7-05f7c7706ee9':'ABSA Bank Tanzania · USD · 0216004442'
     };
     const channelFor=method=>{
       const m=String(method||'').toLowerCase().trim();
@@ -263,12 +263,12 @@
         receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
           const cur=i.currency||'TZS',accountId=i.bank_account_id||'';
           // Invoice payment records are tied to the invoice's designated bank account.
-          apply(state,'bank',cur,r.cash);
           if(accountId){
+            apply(state,'bank',cur,r.cash);
             const key=accountId+'|'+cur;
             if(!state.bankAccounts[key])state.bankAccounts[key]={accountId,label:accountNames[accountId]||('Bank account '+accountId),currency:cur,balance:0};
             state.bankAccounts[key].balance+=r.cash;
-          }else apply(state,'unallocated',cur,-r.cash);
+          }else apply(state,'unallocated',cur,r.cash);
           if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
         });
       });
