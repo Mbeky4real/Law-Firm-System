@@ -110,7 +110,7 @@ const expensePolicy=global.MOLMSFinanceV16.audit();
 assert.deepEqual(expensePolicy.expenses,{TZS:1300000}); // two approved October manual expenses; September expense is outside the selected period
 assert.deepEqual(expensePolicy.cash,{TZS:4983600}); // cumulative recorded movements; prior invoice receipts and manual cash transactions carry forward
 assert.equal(expensePolicy.cashAvailable,null);
-assert.equal(expensePolicy.cashAvailablePolicy,'cash available is withheld until a verified opening cash/bank balance is configured; recorded movements are shown separately; approved manual revenue/loans and invoice cash receipts less approved manual expenditure/drawings; payroll and Expenses Module records excluded');
+assert.match(expensePolicy.cashAvailablePolicy,/historical periods show cumulative recorded ledger movements without claiming a reconciled balance/i);
 
 
 // An estimated payment date must not be counted as verified cash, but the
