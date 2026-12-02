@@ -344,7 +344,7 @@
     ]);
     else {
       const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
-      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label,value:{[a.currency]:a.balance}}));
+      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label+' · invoice-linked receipts only; manual bank transfers are not allocated to this account',value:{[a.currency]:a.balance}}));
       const channelRows=[
         {label:'Bank balances (invoice-linked receipts less recorded bank transfers)',value:channels.bank},
         ...accountRows,
