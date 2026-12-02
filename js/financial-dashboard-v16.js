@@ -252,7 +252,7 @@
       invoices.filter(validTax).forEach(i=>{
         receipts(i).filter(r=>!r.estimated&&r.date&&r.date>anchor&&r.date<=limit).forEach(r=>{
           const cur=i.currency||'TZS';
-          add(out,cur,r.cash);
+          if(cur==='TZS')add(out,cur,r.cash);
           if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
         });
       });
@@ -262,9 +262,9 @@
           if(type==='revenue'){
             const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
             const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
-            if(!duplicate)add(out,cur,amount);
+            if(!duplicate&&cur==='TZS')add(out,cur,amount);
           }else if(['expenditure','drawing','loan'].includes(type)){
-            add(out,cur,-amount);
+            if(cur==='TZS')add(out,cur,-amount);
           }
         });
       return out;
@@ -323,7 +323,7 @@
       {label:'Opening cash balance at 30 November 2026 (confirmed TZS baseline)',value:m.cash.openingByCur},
       {label:'Money received in selected period',value:m.cash.inflowsByCur},
       {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
-    ])+`<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #d1e7dd;background:#f0fdf4;border-radius:8px;font-size:11px;color:#166534">Payment channels are consolidated. Approved revenue receipts increase cash; approved expenditure, partner drawings and loan repayments reduce cash. The TZS opening baseline is the user-confirmed zero balance at 30 November 2026. Currency totals remain separate.</div>`;
+    ])+`<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #d1e7dd;background:#f0fdf4;border-radius:8px;font-size:11px;color:#166534">Payment channels are consolidated. Approved revenue receipts increase cash; approved expenditure, partner drawings and loan repayments reduce cash. The TZS opening baseline is the user-confirmed zero balance at 30 November 2026. USD cash available is withheld pending confirmation of its opening balance.</div>`;
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
     panel.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px"><div><div style="font-size:14px;font-weight:800;color:#101828">${which==='revenue'?'Revenue details':which==='expenses'?'Expense details':'Cash available details'}</div><div style="font-size:11px;color:#667085;margin-top:3px">${esc(typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period')} · figures grouped by currency</div></div><button type="button" data-close-finance-details style="border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;color:#344054;cursor:pointer">Close ×</button></div><div class="fd-detail-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${content}</div><div style="font-size:10px;color:#667085;margin-top:10px">Figures use the selected-period financial rules. Currency totals remain separate. Partner drawings, allowances and loan principal repayments reduce cash but are excluded from operating expenses.</div><style>@media(max-width:650px){#fdKpiDetailsPanel .fd-detail-grid{grid-template-columns:1fr!important}}</style>`;
@@ -752,6 +752,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:21,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'consolidated approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; payment channels ignored; WHT excluded; TZS opening baseline is user-confirmed zero at 30 November 2026; currencies remain separate',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:21,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'consolidated approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; payment channels ignored; WHT excluded; TZS opening baseline is user-confirmed zero at 30 November 2026; USD cash available withheld until its opening balance is confirmed',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
