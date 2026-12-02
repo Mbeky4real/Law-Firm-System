@@ -242,66 +242,58 @@
   // recorded payment_method. Missing/unknown methods remain unallocated.
   function cashPosition(){
     const {start,end}=bounds(),{manual,invoices}=data();
-    const previous=new Date(start+'T00:00:00');previous.setDate(previous.getDate()-1);
-    const prior=previous.getFullYear()+'-'+String(previous.getMonth()+1).padStart(2,'0')+'-'+String(previous.getDate()).padStart(2,'0');
-    const empty=()=>({bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}});
-    const apply=(state,channel,cur,amount)=>add(state[channel],cur,amount);
-    const accountNames={
-      'da880fe2-70dc-494a-99de-527102ba3231':'ABSA Bank Tanzania · TZS · 0216002571',
-      '92ad2505-e750-439f-88c7-05f7c7706ee9':'ABSA Bank Tanzania · USD · 0216004442'
-    };
-    const channelFor=method=>{
-      const m=String(method||'').toLowerCase().trim();
-      if(['bank transfer','bank','cheque','cheque deposit'].includes(m))return 'bank';
-      if(['cash','cash in hand'].includes(m))return 'cash';
-      if(['mobile money','mpesa','m-pesa','tigopesa','tigo pesa','airtel money','halopesa','halo pesa'].includes(m))return 'mobileMoney';
-      return 'unallocated';
-    };
-    const through=limit=>{
-      const state=empty(),events=[];
-      invoices.filter(validTax).forEach(i=>{
-        receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
-          const cur=i.currency||'TZS',accountId=i.bank_account_id||'';
-          // Invoice payment records are tied to the invoice's designated bank account.
-          if(accountId){
-            apply(state,'bank',cur,r.cash);
-            const key=accountId+'|'+cur;
-            if(!state.bankAccounts[key])state.bankAccounts[key]={accountId,label:accountNames[accountId]||('Bank account '+accountId),currency:cur,balance:0};
-            state.bankAccounts[key].balance+=r.cash;
-          }else apply(state,'unallocated',cur,r.cash);
-          if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
-        });
-      });
+    const anchor='2026-11-30';
+    const empty=()=>({TZS:0});
+    const historicalThrough=limit=>{
+      const out=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
+        const cur=i.currency||'TZS';add(out,cur,r.cash);
+        if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+      }));
       manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>{
         const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
-        const channel=channelFor(t.payment_method);
         if(type==='revenue'){
           const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
           const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
-          if(!duplicate)apply(state,channel,cur,amount);
-        }else if(type==='loan'){
-          apply(state,channel,cur,amount);
-        }else if(type==='expenditure'||type==='drawing'){
-          apply(state,channel,cur,-amount);
-        }
+          if(!duplicate)add(out,cur,amount);
+        }else if(type==='loan')add(out,cur,amount);
+        else if(type==='expenditure'||type==='drawing')add(out,cur,-amount);
       });
-      return state;
-    };
-    const openingState=through(prior),closingState=through(end);
-    const combine=state=>{
-      const out={TZS:0};
-      ['bank','cash','mobileMoney','unallocated'].forEach(channel=>Object.entries(state[channel]).forEach(([cur,value])=>add(out,cur,value)));
       return out;
     };
+    const through=limit=>{
+      const out=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>{
+        receipts(i).filter(r=>!r.estimated&&r.date&&r.date>anchor&&r.date<=limit).forEach(r=>{
+          const cur=i.currency||'TZS';
+          if(cur==='TZS')add(out,cur,r.cash);
+          if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+        });
+      });
+      manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)>anchor&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled')
+        .forEach(t=>{
+          const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
+          if(type==='revenue'){
+            const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
+            const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
+            if(!duplicate&&cur==='TZS')add(out,cur,amount);
+          }else if(['expenditure','drawing','loan'].includes(type)){
+            if(cur==='TZS')add(out,cur,-amount);
+          }
+        });
+      return out;
+    };
+    const priorDate=new Date(start+'T00:00:00');priorDate.setDate(priorDate.getDate()-1);
+    const prior=priorDate.getFullYear()+'-'+String(priorDate.getMonth()+1).padStart(2,'0')+'-'+String(priorDate.getDate()).padStart(2,'0');
+    const historicalPeriod=end<=anchor;
+    const openingByCur=historicalPeriod?historicalThrough(prior):(prior<=anchor?{TZS:0}:through(prior));
+    const closingByCur=historicalPeriod?historicalThrough(end):(end<=anchor?{TZS:0}:through(end));
     const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
-    manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled')
-      .forEach(t=>add(inflowsByCur,t.currency,t.amount));
     return {
-      openingByCur:combine(openingState),closingByCur:combine(closingState),
-      openingChannels:openingState,closingChannels:closingState,
+      openingByCur,closingByCur,openingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},closingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},
       inflowsByCur,outflowsByCur,start,end,
-      openingBalanceConfigured:true,reconciliationPending:false,
-      balanceBasis:'Cumulative approved MOLMS ledger movements from the earliest available records; not independently bank-statement verified'
+      openingBalanceConfigured:!historicalPeriod,reconciliationPending:historicalPeriod,
+      balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; periods after 30 November 2026 use the user-confirmed zero TZS baseline; payment channels ignored; not bank-statement verified'
     };
   }
 
@@ -431,7 +423,7 @@
     host.innerHTML=[
       card('TOTAL REVENUE',m.revenue,'#16803d',`Gross tax invoice totals (VAT included where charged) + approved manual revenue · ${label}`,'revenue'),
       card('TOTAL EXPENSES',m.expenses,'#b42318',`Approved operating expenses; drawings and loan principal excluded · ${label}`,'expenses'),
-      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',m.cashAvailable?`Verified opening balance + recorded cash movements · ${label}`:`Opening balance not verified; cash position withheld · ${label}`,'cash')
+      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Opening balance at 30 Nov 2026 + consolidated revenue less expenditure · ${label}`,'cash')
     ].join('');
     applyExecutiveSnapshotLayout();
   }
@@ -788,6 +780,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:20,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'cumulative ledger-derived movements by currency and channel; invoice cash receipts assigned to invoice bank_account_id excluding WHT; approved manual transactions assigned by payment_method; unknown methods unallocated; payroll and Expenses Module excluded; not independently bank-statement verified',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; periods after 30 November 2026 use the user-confirmed zero TZS baseline; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; payment channels ignored; WHT excluded; USD cash available withheld until its opening balance is confirmed',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
