@@ -217,12 +217,13 @@
       /\bloan\b(?:\s+\w+){0,3}\s+\b(repayment|repayments|repaying|repay|payment|payments)\b/.test(text)||
       /\b(repayment|repayments|repaying|repay|payment|payments)\b(?:\s+\w+){0,3}\s+\bloan\b/.test(text);
     if(/\bloan\b/.test(category)&&loanRepaymentText(category)||loanRepaymentText(description))return 'loanRepayments';
+    if(type==='loan')return 'loanRepayments';
     return type==='expenditure'?'operatingExpenditure':'other';
   }
   function periodExpenseBreakdown(){
     const {start,end}=bounds(),{manual}=data();
     const out={operatingExpenditure:{TZS:0},partnerDrawings:{TZS:0},loanRepayments:{TZS:0},other:{TZS:0}};
-    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing'].includes(String(t.tx_type||'').toLowerCase()))
+    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing','loan'].includes(String(t.tx_type||'').toLowerCase()))
       .forEach(t=>add(out[classifyManualOutflow(t)],t.currency,t.amount));
     return out;
   }
@@ -231,40 +232,56 @@
   }
   function periodCashOutflows(){
     const {start,end}=bounds(),{manual}=data(),out={TZS:0};
-    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing'].includes(String(t.tx_type||'').toLowerCase()))
+    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing','loan'].includes(String(t.tx_type||'').toLowerCase()))
       .forEach(t=>add(out,t.currency,t.amount));
     return out;
   }
 
+  // Consolidated cash reconciliation: payment channel is deliberately ignored.
+  // Approved invoice cash receipts and approved manual revenue are inflows;
+  // approved expenditure, drawings and loan repayments are outflows.
+  // WHT is settlement, not cash. Currencies remain separate.
+  // User-confirmed TZS closing cash at 30 November 2026 is the opening anchor
+  // for December; earlier ledger movements must not be carried forward again.
   function cashPosition(){
     const {start,end}=bounds(),{manual,invoices}=data();
-    const previous=new Date(start+'T00:00:00');previous.setDate(previous.getDate()-1);
-    const prior=previous.getFullYear()+'-'+String(previous.getMonth()+1).padStart(2,'0')+'-'+String(previous.getDate()).padStart(2,'0');
-    // No verified opening cash/bank balance is configured in the source data.
-    // Calculate recorded movements for reconciliation, but never present them
-    // as a closing cash balance or add a hard-coded opening amount.
+    const anchor='2026-11-30';
+    const empty=()=>({TZS:0});
     const through=limit=>{
-      const totals={TZS:0},ledgerEvents=[];
-      invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
-        add(totals,i.currency,r.cash);
-        if(r.cash>0)ledgerEvents.push({date:r.date,currency:i.currency||'TZS',amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
-      }));
-      manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>{
-        const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
-        if(type==='revenue'){
-          const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
-          const duplicate=ledgerEvents.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
-          if(!duplicate)add(totals,cur,amount);
-        }
-        if(type==='loan')add(totals,cur,amount);
-        if(type==='expenditure'||type==='drawing')add(totals,cur,-amount);
+      const out=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>{
+        receipts(i).filter(r=>!r.estimated&&r.date&&r.date>anchor&&r.date<=limit).forEach(r=>{
+          const cur=i.currency||'TZS';
+          add(out,cur,r.cash);
+          if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+        });
       });
-      return totals;
+      manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)>anchor&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled')
+        .forEach(t=>{
+          const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
+          if(type==='revenue'){
+            const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
+            const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
+            if(!duplicate)add(out,cur,amount);
+          }else if(['expenditure','drawing','loan'].includes(type)){
+            add(out,cur,-amount);
+          }
+        });
+      return out;
     };
-    const openingByCur=through(prior);
-    const closingByCur=through(end),inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
-    manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>add(inflowsByCur,t.currency,t.amount));
-    return {openingByCur,closingByCur,inflowsByCur,outflowsByCur,start,end,openingBalanceConfigured:false,reconciliationPending:true};
+    const priorDate=new Date(start+'T00:00:00');priorDate.setDate(priorDate.getDate()-1);
+    const prior=priorDate.getFullYear()+'-'+String(priorDate.getMonth()+1).padStart(2,'0')+'-'+String(priorDate.getDate()).padStart(2,'0');
+    const openingByCur=prior<=anchor?{TZS:0}:through(prior);
+    const closingByCur=end<=anchor?{TZS:0}:through(end);
+    const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
+    manual.filter(t=>approved(t)&&String(t.tx_type||'').toLowerCase()==='loan'&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled')
+      .forEach(t=>add(outflowsByCur,t.currency,t.amount));
+    return {
+      openingByCur,closingByCur,openingChannels:null,closingChannels:null,
+      inflowsByCur,outflowsByCur,start,end,
+      openingBalanceConfigured:true,reconciliationPending:false,
+      balanceBasis:'Consolidated ledger movement by currency, anchored to user-confirmed zero TZS cash at 30 November 2026; payment channels ignored; not bank-statement verified'
+    };
   }
 
   // Cash Available is the cumulative closing cash balance, not merely this
