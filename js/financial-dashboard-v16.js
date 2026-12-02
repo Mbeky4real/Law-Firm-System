@@ -217,13 +217,12 @@
       /\bloan\b(?:\s+\w+){0,3}\s+\b(repayment|repayments|repaying|repay|payment|payments)\b/.test(text)||
       /\b(repayment|repayments|repaying|repay|payment|payments)\b(?:\s+\w+){0,3}\s+\bloan\b/.test(text);
     if(/\bloan\b/.test(category)&&loanRepaymentText(category)||loanRepaymentText(description))return 'loanRepayments';
-    if(type==='loan')return 'loanRepayments';
     return type==='expenditure'?'operatingExpenditure':'other';
   }
   function periodExpenseBreakdown(){
     const {start,end}=bounds(),{manual}=data();
     const out={operatingExpenditure:{TZS:0},partnerDrawings:{TZS:0},loanRepayments:{TZS:0},other:{TZS:0}};
-    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing','loan'].includes(String(t.tx_type||'').toLowerCase()))
+    manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing'].includes(String(t.tx_type||'').toLowerCase()))
       .forEach(t=>add(out[classifyManualOutflow(t)],t.currency,t.amount));
     return out;
   }
@@ -247,6 +246,23 @@
     const {start,end}=bounds(),{manual,invoices}=data();
     const anchor='2026-11-30';
     const empty=()=>({TZS:0});
+    const historicalThrough=limit=>{
+      const out=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date<=limit).forEach(r=>{
+        const cur=i.currency||'TZS';add(out,cur,r.cash);
+        if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+      }));
+      manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>{
+        const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
+        if(type==='revenue'){
+          const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
+          const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
+          if(!duplicate)add(out,cur,amount);
+        }else if(type==='loan')add(out,cur,amount);
+        else if(type==='expenditure'||type==='drawing')add(out,cur,-amount);
+      });
+      return out;
+    };
     const through=limit=>{
       const out=empty(),events=[];
       invoices.filter(validTax).forEach(i=>{
@@ -271,14 +287,15 @@
     };
     const priorDate=new Date(start+'T00:00:00');priorDate.setDate(priorDate.getDate()-1);
     const prior=priorDate.getFullYear()+'-'+String(priorDate.getMonth()+1).padStart(2,'0')+'-'+String(priorDate.getDate()).padStart(2,'0');
-    const openingByCur=prior<=anchor?{TZS:0}:through(prior);
-    const closingByCur=end<=anchor?{TZS:0}:through(end);
+    const historicalPeriod=end<=anchor;
+    const openingByCur=historicalPeriod?historicalThrough(prior):(prior<=anchor?{TZS:0}:through(prior));
+    const closingByCur=historicalPeriod?historicalThrough(end):(end<=anchor?{TZS:0}:through(end));
     const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
     return {
       openingByCur,closingByCur,openingChannels:null,closingChannels:null,
       inflowsByCur,outflowsByCur,start,end,
-      openingBalanceConfigured:true,reconciliationPending:false,
-      balanceBasis:'Consolidated ledger movement by currency, anchored to user-confirmed zero TZS cash at 30 November 2026; payment channels ignored; not bank-statement verified'
+      openingBalanceConfigured:!historicalPeriod,reconciliationPending:historicalPeriod,
+      balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; periods after 30 November 2026 use the user-confirmed zero TZS baseline; payment channels ignored; not bank-statement verified'
     };
   }
 
@@ -752,6 +769,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:21,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'consolidated approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; payment channels ignored; WHT excluded; TZS opening baseline is user-confirmed zero at 30 November 2026; USD cash available withheld until its opening balance is confirmed',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'consolidated approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; payment channels ignored; WHT excluded; TZS opening baseline is user-confirmed zero at 30 November 2026; USD cash available withheld until its opening balance is confirmed',vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
