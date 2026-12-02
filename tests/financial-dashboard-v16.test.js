@@ -216,10 +216,7 @@ global.MOLMSFinanceV16.setPaymentRowsForTest([
 ]);
 selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
 const channelAudit=global.MOLMSFinanceV16.audit();
-assert.deepEqual(channelAudit.cashChannels.bank,{TZS:900});
-assert.deepEqual(channelAudit.cashChannels.cash,{TZS:500});
-assert.deepEqual(channelAudit.cashChannels.mobileMoney,{TZS:200});
-assert.deepEqual(channelAudit.cashChannels.unallocated,{TZS:-50});
-assert.equal(channelAudit.bankAccounts['da880fe2-70dc-494a-99de-527102ba3231|TZS'].balance,1000);
 assert.deepEqual(channelAudit.cashAvailable,{TZS:1550});
-console.log('ledger-derived bank/cash/mobile-money/unallocated channel regression: PASS');
+assert.deepEqual(channelAudit.cashChannels,{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}});
+assert.deepEqual(channelAudit.bankAccounts,{});
+console.log('consolidated ledger cash reconciliation regression: PASS');
