@@ -101,7 +101,7 @@
       const revenue=num(i.total_due),paid=invoiceSettledAsOf(i,end),outstanding=Math.max(0,revenue-paid);
       rows.push({kind:'invoice',id:i.id,client:i.client_name||'Unknown client',matter:i.matter_ref||i.matter_title||'General / Unlinked',source:i.invoice_number||'—',currency:i.currency||'TZS',revenue,paid,outstanding,status:paymentIntegrity(i).needsReconciliation?'Needs Reconciliation':outstanding<=.01?'Paid':paid>0?'Part Paid':'Unpaid'});
     });
-    manual.filter(t=>approved(t)&&t.tx_type==='revenue'&&date(t.date)>=start&&date(t.date)<=end).forEach(t=>{
+    manual.filter(t=>approved(t)&&t.tx_type==='revenue'&&!t.receivable_parent_id&&date(t.date)>=start&&date(t.date)<=end).forEach(t=>{
       const paid=num(t.amount),revenue=t.client_receivable&&num(t.agreed_amount)>0?num(t.agreed_amount):paid;
       const hasOutstanding=t.outstanding_amount!==null&&t.outstanding_amount!==undefined&&t.outstanding_amount!=='';
       const outstanding=t.client_receivable?Math.max(0,hasOutstanding?num(t.outstanding_amount):revenue-paid):0;
