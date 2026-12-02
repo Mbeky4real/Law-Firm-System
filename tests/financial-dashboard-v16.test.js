@@ -52,7 +52,7 @@ assert.deepEqual(audit.proformaPipeline,{TZS:0,USD:3540});
 assert.equal(global.MOLMSFinanceV16.allProformaCommitments().find(r=>r.client==='Test proforma client').outstanding,3540);
 assert.equal(global.MOLMSFinanceV16.allReceivables().some(r=>r.client==='Test proforma client'),false);
 assert.deepEqual(audit.cash,{TZS:6283000}); // recorded movements only; no unverified opening balance added
-assert.equal(audit.cashAvailable,null);
+assert.deepEqual(audit.cashAvailable,{TZS:6283000});
 assert.deepEqual(audit.vat.payable,{TZS:180000});
 assert.deepEqual(audit.withholdingTax,{TZS:50000});
 assert.equal(audit.reconciliationIssues,0);
@@ -109,8 +109,8 @@ global._fdAllManual[global._fdAllManual.length-1].status='cancelled';
 const expensePolicy=global.MOLMSFinanceV16.audit();
 assert.deepEqual(expensePolicy.expenses,{TZS:1300000}); // two approved October manual expenses; September expense is outside the selected period
 assert.deepEqual(expensePolicy.cash,{TZS:4983600}); // cumulative recorded movements; prior invoice receipts and manual cash transactions carry forward
-assert.equal(expensePolicy.cashAvailable,null);
-assert.equal(expensePolicy.cashAvailablePolicy,'cash available is withheld until a verified opening cash/bank balance is configured; recorded movements are shown separately; approved manual revenue/loans and invoice cash receipts less approved manual expenditure/drawings; payroll and Expenses Module records excluded');
+assert.deepEqual(expensePolicy.cashAvailable,{TZS:4983600});
+assert.match(expensePolicy.cashAvailablePolicy,/cumulative ledger-derived movements by currency and channel/);
 
 
 // An estimated payment date must not be counted as verified cash, but the
@@ -192,5 +192,34 @@ global._fdAllManual = [
 selectedPeriod={start:'2026-10-01',end:'2026-10-31',monthStr:'2026-10'};
 const classified=global.MOLMSFinanceV16.audit();
 assert.deepEqual(classified.expenses,{TZS:3050000,USD:1200});
-assert.equal(classified.cash.TZS,-9749900); // recorded receipts less all TZS outflows; no opening cash assumed
+assert.equal(classified.cash.TZS,-9749900); // recorded receipts less all TZS outflows; ledger starts at earliest available transaction
 console.log('partner allowance + loan monthly repayment classification regression: PASS');
+
+
+// Channel allocation regression: invoice cash is assigned to the invoice's
+// designated bank account; manual transactions follow payment_method; WHT,
+// pending entries and unknown payment methods never inflate bank balances.
+global._fdAllInvoices = [{
+  id:'bank-tzs',invoice_type:'tax',status:'issued',client_name:'Bank test',
+  currency:'TZS',invoice_date:'2026-11-01',total_due:1000,amount_paid:0,
+  bank_account_id:'da880fe2-70dc-494a-99de-527102ba3231'
+}];
+global._fdAllManual = [
+  {id:'cash-receipt',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-02',amount:500,currency:'TZS',payment_method:'Cash'},
+  {id:'bank-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-03',amount:100,currency:'TZS',payment_method:'Bank Transfer'},
+  {id:'mobile-receipt',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-04',amount:200,currency:'TZS',payment_method:'Mobile Money'},
+  {id:'missing-method',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-05',amount:50,currency:'TZS'},
+  {id:'pending-bank-outflow',status:'pending',tx_type:'expenditure',date:'2026-11-06',amount:900,currency:'TZS',payment_method:'Bank Transfer'}
+];
+global.MOLMSFinanceV16.setPaymentRowsForTest([
+  {id:'bank-cash',invoice_id:'bank-tzs',payment_date:'2026-11-01',cash_amount:1000,withholding_tax_amount:100,payment_date_is_estimated:false,entry_origin:'manual'}
+]);
+selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
+const channelAudit=global.MOLMSFinanceV16.audit();
+assert.deepEqual(channelAudit.cashChannels.bank,{TZS:900});
+assert.deepEqual(channelAudit.cashChannels.cash,{TZS:500});
+assert.deepEqual(channelAudit.cashChannels.mobileMoney,{TZS:200});
+assert.deepEqual(channelAudit.cashChannels.unallocated,{TZS:-50});
+assert.equal(channelAudit.bankAccounts['da880fe2-70dc-494a-99de-527102ba3231|TZS'].balance,1000);
+assert.deepEqual(channelAudit.cashAvailable,{TZS:1550});
+console.log('ledger-derived bank/cash/mobile-money/unallocated channel regression: PASS');
