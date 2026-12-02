@@ -290,7 +290,7 @@
     const closingByCur=historicalPeriod?historicalThrough(end):(end<=anchor?{TZS:0}:through(end));
     const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
     return {
-      openingByCur,closingByCur,openingChannels:null,closingChannels:null,
+      openingByCur,closingByCur,openingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},closingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},
       inflowsByCur,outflowsByCur,start,end,
       openingBalanceConfigured:!historicalPeriod,reconciliationPending:historicalPeriod,
       balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; periods after 30 November 2026 use the user-confirmed zero TZS baseline; payment channels ignored; not bank-statement verified'
