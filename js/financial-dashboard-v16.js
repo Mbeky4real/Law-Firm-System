@@ -303,7 +303,12 @@
   // Payroll and the separate Expenses Module remain excluded by policy.
   function metrics(){
     const rows=periodClientRows(),revenue=totals(rows,'revenue'),collected=periodCollections(),newReceivables=totals(rows,'outstanding'),expenses=periodExpenses(),cash=cashPosition();
-    const cashAvailable=cash.closingByCur;
+    // CASH AVAILABLE is the selected-period net cash movement: verified invoice cash
+    // plus approved manual receipts, less every approved manual cash outflow.
+    // Do not substitute cumulative historic ledger movement or an unverified opening balance.
+    const cashAvailable={};
+    const currencies=new Set([...Object.keys(cash.inflowsByCur||{}),...Object.keys(cash.outflowsByCur||{})]);
+    currencies.forEach(currency=>{cashAvailable[currency]=num(cash.inflowsByCur?.[currency])-num(cash.outflowsByCur?.[currency]);});
     return {rows,revenue,collected,newReceivables,expenses,cash,cashAvailable,totalReceivables:totals(allReceivables(),'outstanding'),proformaPipeline:totals(allProformaCommitments(),'outstanding')};
   }
 
@@ -337,22 +342,12 @@
       {label:'Advances pending acquittal (still deducted from cash)',value:parts.pendingAdvances}
     ]);
     else {
-      const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
-      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label+' · invoice-linked receipts only; manual bank transfers are not allocated to this account',value:{[a.currency]:a.balance}}));
-      const channelRows=[
-        {label:'Bank balances (invoice-linked receipts less recorded bank transfers)',value:channels.bank},
-        ...accountRows,
-        {label:'Cash in hand',value:channels.cash},
-        {label:'Mobile Money',value:channels.mobileMoney},
-        {label:'Unallocated / payment method missing',value:channels.unallocated},
-        {label:'TOTAL LEDGER-DERIVED FUNDS',value:m.cash.closingByCur}
-      ];
-      content=detailRows('Cumulative closing balances by payment channel',channelRows)+
-        detailRows('Selected-period cash movements',[
-          {label:'Money received in selected period',value:m.cash.inflowsByCur},
-          {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
-        ])+
-        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">These are cumulative balances derived from approved MOLMS ledger entries from the earliest available records. They are not independently verified bank-statement balances; opening balances before the available records are not established. Transactions with missing or unrecognised payment methods remain unallocated.</div>`;
+      content=detailRows('Cash available reconciliation · selected period',[
+        {label:'Verified invoice cash + approved manual receipts',value:m.cash.inflowsByCur},
+        {label:'All approved manual expenditure and drawings',value:negateTotals(m.cash.outflowsByCur)},
+        {label:'NET CASH MOVEMENT / CASH AVAILABLE',value:m.cashAvailable}
+      ])+
+        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">Cash Available is the selected-period net cash movement, not a verified bank-account closing balance. It includes verified invoice cash and approved manual receipts less every approved manual expenditure and drawing. WHT is excluded from cash; currencies are never combined. Payment channel does not change the consolidated total.</div>`;
     }
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
@@ -425,7 +420,7 @@
     host.innerHTML=[
       card('TOTAL REVENUE',m.revenue,'#16803d',`Gross tax invoice totals (VAT included where charged) + approved manual revenue · ${label}`,'revenue'),
       card('TOTAL EXPENSES',m.expenses,'#b42318',`Approved operating expenses; drawings and loan principal excluded · ${label}`,'expenses'),
-      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Cumulative ledger movement; opening balances before available records are not established · ${label}`,'cash')
+      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Selected-period cash receipts less all approved manual outflows · ${label}`,'cash')
     ].join('');
     applyExecutiveSnapshotLayout();
   }

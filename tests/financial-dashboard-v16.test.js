@@ -52,7 +52,7 @@ assert.deepEqual(audit.proformaPipeline,{TZS:0,USD:3540});
 assert.equal(global.MOLMSFinanceV16.allProformaCommitments().find(r=>r.client==='Test proforma client').outstanding,3540);
 assert.equal(global.MOLMSFinanceV16.allReceivables().some(r=>r.client==='Test proforma client'),false);
 assert.deepEqual(audit.cash,{TZS:6283000}); // recorded movements only; no unverified opening balance added
-assert.deepEqual(audit.cashAvailable,{TZS:6283000});
+assert.deepEqual(audit.cashAvailable,{TZS:2105000}); // selected-period receipts less all approved manual outflows
 assert.deepEqual(audit.vat.payable,{TZS:180000});
 assert.deepEqual(audit.withholdingTax,{TZS:50000});
 assert.equal(audit.reconciliationIssues,0);
@@ -109,7 +109,7 @@ global._fdAllManual[global._fdAllManual.length-1].status='cancelled';
 const expensePolicy=global.MOLMSFinanceV16.audit();
 assert.deepEqual(expensePolicy.expenses,{TZS:1300000}); // two approved October manual expenses; September expense is outside the selected period
 assert.deepEqual(expensePolicy.cash,{TZS:4983600}); // cumulative recorded movements; prior invoice receipts and manual cash transactions carry forward
-assert.deepEqual(expensePolicy.cashAvailable,{TZS:4983600});
+assert.deepEqual(expensePolicy.cashAvailable,{TZS:-1299400}); // selected-period receipts less all approved manual outflows
 assert.match(expensePolicy.cashAvailablePolicy,/historical periods show cumulative recorded ledger movements without claiming a reconciled balance/);
 
 
@@ -225,3 +225,28 @@ assert.deepEqual(channelAudit.newReceivables,{TZS:900}); // unpaid invoice balan
 assert.deepEqual(channelAudit.cashChannels,{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}});
 assert.deepEqual(channelAudit.bankAccounts,{});
 console.log('consolidated ledger cash reconciliation regression: PASS');
+
+
+// November 2026 production-policy reconciliation regression. Manual client receipts
+// include a linked receivable instalment (cash collection, not fresh recognised revenue).
+// Partner allowance entered as expenditure remains counted once in the expenditure line.
+global._fdAllInvoices = [
+  {id:'nov-invoice',invoice_type:'tax',status:'issued',client_name:'November invoice client',currency:'TZS',invoice_date:'2026-11-01',total_due:6000000,amount_paid:0},
+  {id:'nov-usd-invoice',invoice_type:'tax',status:'issued',client_name:'November USD invoice client',currency:'USD',invoice_date:'2026-11-01',total_due:2750,amount_paid:0}
+];
+global._fdAllManual = [
+  {id:'nov-manual-mama',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-04',amount:1000000,currency:'TZS',receivable_parent_id:'mama',receivable_client_name:'Mama Chitemo'},
+  {id:'nov-manual-deo',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-16',amount:1500000,currency:'TZS',counterparty:'Deogratius'},
+  {id:'nov-expense',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',amount:1485000,currency:'TZS'},
+  {id:'nov-drawings',status:'approved',approval_status:'approved',is_approved:true,tx_type:'drawing',date:'2026-11-04',amount:5200000,currency:'TZS'},
+  {id:'nov-loan',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',category:'Loan Repayment',description:'Loan repayment',amount:700000,currency:'TZS'},
+  {id:'nov-usd-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',amount:2650,currency:'USD'}
+];
+global.MOLMSFinanceV16.setPaymentRowsForTest([
+  {id:'nov-invoice-cash',invoice_id:'nov-invoice',payment_date:'2026-11-14',cash_amount:4923500,withholding_tax_amount:0,payment_date_is_estimated:false,entry_origin:'manual'},
+  {id:'nov-usd-invoice-cash',invoice_id:'nov-usd-invoice',payment_date:'2026-11-14',cash_amount:2750,withholding_tax_amount:0,payment_date_is_estimated:false,entry_origin:'manual'}
+]);
+selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
+const novemberCash=global.MOLMSFinanceV16.audit();
+assert.deepEqual(novemberCash.cashAvailable,{TZS:38500,USD:100});
+console.log('November 2026 cash available reconciliation regression: PASS');
