@@ -217,11 +217,13 @@
       /\bloan\b(?:\s+\w+){0,3}\s+\b(repayment|repayments|repaying|repay|payment|payments)\b/.test(text)||
       /\b(repayment|repayments|repaying|repay|payment|payments)\b(?:\s+\w+){0,3}\s+\bloan\b/.test(text);
     if(/\bloan\b/.test(category)&&loanRepaymentText(category)||loanRepaymentText(description))return 'loanRepayments';
+    // An advance pending acquittal is a cash outflow, not a final operating expense.
+    if(/pending acquittal/i.test(String(t?.remarks||'')))return 'pendingAdvances';
     return type==='expenditure'?'operatingExpenditure':'other';
   }
   function periodExpenseBreakdown(){
     const {start,end}=bounds(),{manual}=data();
-    const out={operatingExpenditure:{TZS:0},partnerDrawings:{TZS:0},loanRepayments:{TZS:0},other:{TZS:0}};
+    const out={operatingExpenditure:{TZS:0},partnerDrawings:{TZS:0},loanRepayments:{TZS:0},pendingAdvances:{TZS:0},other:{TZS:0}};
     manual.filter(t=>approved(t)&&date(t.date)>=start&&date(t.date)<=end&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing'].includes(String(t.tx_type||'').toLowerCase()))
       .forEach(t=>add(out[classifyManualOutflow(t)],t.currency,t.amount));
     return out;
@@ -256,8 +258,7 @@
           const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
           const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
           if(!duplicate)add(out,cur,amount);
-        }else if(type==='loan')add(out,cur,amount);
-        else if(type==='expenditure'||type==='drawing')add(out,cur,-amount);
+        }else if(type==='expenditure'||type==='drawing')add(out,cur,-amount);
       });
       return out;
     };
@@ -277,7 +278,7 @@
             const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
             const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
             if(!duplicate&&cur==='TZS')add(out,cur,amount);
-          }else if(['expenditure','drawing','loan'].includes(type)){
+          }else if(type==='expenditure'||type==='drawing'){
             if(cur==='TZS')add(out,cur,-amount);
           }
         });
@@ -332,7 +333,8 @@
       {label:'TOTAL OPERATING EXPENSES',value:m.expenses}
     ])+detailRows('Cash outflows excluded from operating expenses',[
       {label:'Partner drawings and allowances (still deducted from cash)',value:parts.partnerDrawings},
-      {label:'Loan principal repayments (still deducted from cash)',value:parts.loanRepayments}
+      {label:'Loan principal repayments (still deducted from cash)',value:parts.loanRepayments},
+      {label:'Advances pending acquittal (still deducted from cash)',value:parts.pendingAdvances}
     ]);
     else {
       const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
@@ -423,7 +425,7 @@
     host.innerHTML=[
       card('TOTAL REVENUE',m.revenue,'#16803d',`Gross tax invoice totals (VAT included where charged) + approved manual revenue · ${label}`,'revenue'),
       card('TOTAL EXPENSES',m.expenses,'#b42318',`Approved operating expenses; drawings and loan principal excluded · ${label}`,'expenses'),
-      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Opening balance at 30 Nov 2026 + consolidated revenue less expenditure · ${label}`,'cash')
+      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Cumulative ledger movement; opening balances before available records are not established · ${label}`,'cash')
     ].join('');
     applyExecutiveSnapshotLayout();
   }
