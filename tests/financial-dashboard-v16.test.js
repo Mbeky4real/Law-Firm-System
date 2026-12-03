@@ -201,7 +201,7 @@ console.log('partner allowance + loan monthly repayment classification regressio
 // pending entries and unknown payment methods never inflate bank balances.
 global._fdAllInvoices = [{
   id:'bank-tzs',invoice_type:'tax',status:'issued',client_name:'Bank test',
-  currency:'TZS',invoice_date:'2026-11-01',total_due:1000,amount_paid:0,
+  currency:'TZS',invoice_date:'2026-11-01',total_due:2000,amount_paid:0,
   bank_account_id:'da880fe2-70dc-494a-99de-527102ba3231'
 }];
 global._fdAllManual = [
@@ -209,14 +209,19 @@ global._fdAllManual = [
   {id:'bank-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-03',amount:100,currency:'TZS',payment_method:'Bank Transfer'},
   {id:'mobile-receipt',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-04',amount:200,currency:'TZS',payment_method:'Mobile Money'},
   {id:'missing-method',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-05',amount:50,currency:'TZS'},
-  {id:'pending-bank-outflow',status:'pending',tx_type:'expenditure',date:'2026-11-06',amount:900,currency:'TZS',payment_method:'Bank Transfer'}
+  {id:'pending-advance',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-06',amount:285,currency:'TZS',category:'Petty Cash',remarks:'Advance pending acquittal'},
+  {id:'partner-drawing',status:'approved',approval_status:'approved',is_approved:true,tx_type:'drawing',date:'2026-11-07',amount:50,currency:'TZS',payment_method:'Mobile Money'},
+  {id:'loan-repayment',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-08',amount:75,currency:'TZS',category:'Loan Repayment',payment_method:'Bank Transfer'},
+  {id:'pending-bank-outflow',status:'pending',tx_type:'expenditure',date:'2026-11-09',amount:900,currency:'TZS',payment_method:'Bank Transfer'}
 ];
 global.MOLMSFinanceV16.setPaymentRowsForTest([
   {id:'bank-cash',invoice_id:'bank-tzs',payment_date:'2026-11-01',cash_amount:1000,withholding_tax_amount:100,payment_date_is_estimated:false,entry_origin:'manual'}
 ]);
 selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
 const channelAudit=global.MOLMSFinanceV16.audit();
-assert.deepEqual(channelAudit.cashAvailable,{TZS:1550});
+assert.deepEqual(channelAudit.cashAvailable,{TZS:1140}); // invoice cash + manual revenue less every approved manual outflow, irrespective of channel or classification
+assert.deepEqual(channelAudit.expenses,{TZS:150}); // pending advances, drawings and loan principal are excluded from operating expenses only
+assert.deepEqual(channelAudit.newReceivables,{TZS:900}); // unpaid invoice balance remains a receivable; only recorded cash + WHT settle it
 assert.deepEqual(channelAudit.cashChannels,{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}});
 assert.deepEqual(channelAudit.bankAccounts,{});
 console.log('consolidated ledger cash reconciliation regression: PASS');
