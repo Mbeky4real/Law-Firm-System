@@ -230,18 +230,18 @@ console.log('consolidated ledger cash reconciliation regression: PASS');
 // November 2026 production-policy reconciliation regression. Manual client receipts
 // include a linked receivable instalment (cash collection, not fresh recognised revenue).
 // Partner allowance entered as expenditure remains counted once in the expenditure line.
-global._fdAllInvoices = [{id:'nov-invoice',invoice_type:'tax',status:'issued',client_name:'November invoice client',currency:'TZS',invoice_date:'2026-11-01',total_due:6000000,amount_paid:0}];
+global._fdAllInvoices = [\n  {id:'nov-invoice',invoice_type:'tax',status:'issued',client_name:'November invoice client',currency:'TZS',invoice_date:'2026-11-01',total_due:6000000,amount_paid:0},\n  {id:'nov-usd-invoice',invoice_type:'tax',status:'issued',client_name:'November USD invoice client',currency:'USD',invoice_date:'2026-11-01',total_due:2750,amount_paid:0}\n];
 global._fdAllManual = [
   {id:'nov-manual-mama',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-04',amount:1000000,currency:'TZS',receivable_parent_id:'mama',receivable_client_name:'Mama Chitemo'},
   {id:'nov-manual-deo',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-16',amount:1500000,currency:'TZS',counterparty:'Deogratius'},
   {id:'nov-expense',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',amount:1485000,currency:'TZS'},
   {id:'nov-drawings',status:'approved',approval_status:'approved',is_approved:true,tx_type:'drawing',date:'2026-11-04',amount:5200000,currency:'TZS'},
   {id:'nov-loan',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',category:'Loan Repayment',description:'Loan repayment',amount:700000,currency:'TZS'},
-  {id:'nov-usd-invoice-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',amount:2650,currency:'USD'}
+  {id:'nov-usd-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-11-04',amount:2650,currency:'USD'}
 ];
 global.MOLMSFinanceV16.setPaymentRowsForTest([
   {id:'nov-invoice-cash',invoice_id:'nov-invoice',payment_date:'2026-11-14',cash_amount:4923500,withholding_tax_amount:0,payment_date_is_estimated:false,entry_origin:'manual'},
-  {id:'nov-usd-invoice-cash',invoice_id:'nov-invoice',payment_date:'2026-11-14',cash_amount:2750,withholding_tax_amount:0,payment_date_is_estimated:false,entry_origin:'manual'}
+  {id:'nov-usd-invoice-cash',invoice_id:'nov-usd-invoice',payment_date:'2026-11-14',cash_amount:2750,withholding_tax_amount:0,payment_date_is_estimated:false,entry_origin:'manual'}
 ]);
 selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
 const novemberCash=global.MOLMSFinanceV16.audit();
