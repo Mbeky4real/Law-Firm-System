@@ -342,22 +342,12 @@
       {label:'Advances pending acquittal (still deducted from cash)',value:parts.pendingAdvances}
     ]);
     else {
-      const channels=m.cash.closingChannels||{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}};
-      const accountRows=Object.values(channels.bankAccounts||{}).map(a=>({label:a.label+' · invoice-linked receipts only; manual bank transfers are not allocated to this account',value:{[a.currency]:a.balance}}));
-      const channelRows=[
-        {label:'Bank balances (invoice-linked receipts less recorded bank transfers)',value:channels.bank},
-        ...accountRows,
-        {label:'Cash in hand',value:channels.cash},
-        {label:'Mobile Money',value:channels.mobileMoney},
-        {label:'Unallocated / payment method missing',value:channels.unallocated},
-        {label:'NET CASH MOVEMENT FOR SELECTED PERIOD',value:m.cashAvailable}
-      ];
-      content=detailRows('Cash available reconciliation · selected period',channelRows)+
-        detailRows('Selected-period cash movements',[
-          {label:'Money received in selected period',value:m.cash.inflowsByCur},
-          {label:'Money spent in selected period',value:negateTotals(m.cash.outflowsByCur)}
-        ])+
-        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">Cash Available is the selected-period net movement, not a verified bank-account closing balance. It includes verified invoice cash and approved manual receipts less every approved manual expenditure and drawing. WHT is excluded from cash; currencies are never combined. Payment-channel allocation is not used to calculate the consolidated total.</div>`;
+      content=detailRows('Cash available reconciliation · selected period',[
+        {label:'Verified invoice cash + approved manual receipts',value:m.cash.inflowsByCur},
+        {label:'All approved manual expenditure and drawings',value:negateTotals(m.cash.outflowsByCur)},
+        {label:'NET CASH MOVEMENT / CASH AVAILABLE',value:m.cashAvailable}
+      ])+
+        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">Cash Available is the selected-period net cash movement, not a verified bank-account closing balance. It includes verified invoice cash and approved manual receipts less every approved manual expenditure and drawing. WHT is excluded from cash; currencies are never combined. Payment channel does not change the consolidated total.</div>`;
     }
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
