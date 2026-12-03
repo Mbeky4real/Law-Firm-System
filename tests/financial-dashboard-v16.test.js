@@ -230,7 +230,10 @@ console.log('consolidated ledger cash reconciliation regression: PASS');
 // November 2026 production-policy reconciliation regression. Manual client receipts
 // include a linked receivable instalment (cash collection, not fresh recognised revenue).
 // Partner allowance entered as expenditure remains counted once in the expenditure line.
-global._fdAllInvoices = [\n  {id:'nov-invoice',invoice_type:'tax',status:'issued',client_name:'November invoice client',currency:'TZS',invoice_date:'2026-11-01',total_due:6000000,amount_paid:0},\n  {id:'nov-usd-invoice',invoice_type:'tax',status:'issued',client_name:'November USD invoice client',currency:'USD',invoice_date:'2026-11-01',total_due:2750,amount_paid:0}\n];
+global._fdAllInvoices = [
+  {id:'nov-invoice',invoice_type:'tax',status:'issued',client_name:'November invoice client',currency:'TZS',invoice_date:'2026-11-01',total_due:6000000,amount_paid:0},
+  {id:'nov-usd-invoice',invoice_type:'tax',status:'issued',client_name:'November USD invoice client',currency:'USD',invoice_date:'2026-11-01',total_due:2750,amount_paid:0}
+];
 global._fdAllManual = [
   {id:'nov-manual-mama',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-04',amount:1000000,currency:'TZS',receivable_parent_id:'mama',receivable_client_name:'Mama Chitemo'},
   {id:'nov-manual-deo',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-11-16',amount:1500000,currency:'TZS',counterparty:'Deogratius'},
