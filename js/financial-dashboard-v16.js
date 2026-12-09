@@ -262,20 +262,38 @@
       });
       return out;
     };
-    // Carry-forward uses the same currency-complete cumulative ledger as the
-    // November close. No post-November zero reset and no TZS-only filter.
-    const through=limit=>historicalThrough(limit);
+    // November 2026 was reconciled and confirmed as the authoritative
+    // carry-forward baseline. Earlier historical movements must NOT be added
+    // again to that closing balance.
+    const anchorClosing={TZS:38500,USD:100};
+    const through=limit=>{
+      const out=empty(),events=[];
+      invoices.filter(validTax).forEach(i=>receipts(i).filter(r=>!r.estimated&&r.date&&r.date>anchor&&r.date<=limit).forEach(r=>{
+        const cur=i.currency||'TZS';add(out,cur,r.cash);
+        if(r.cash>0)events.push({date:r.date,currency:cur,amount:r.cash,client:String(i.client_name||'').trim().toLowerCase()});
+      }));
+      manual.filter(t=>approved(t)&&date(t.date)&&date(t.date)>anchor&&date(t.date)<=limit&&String(t.status||'').toLowerCase()!=='cancelled').forEach(t=>{
+        const type=String(t.tx_type||'').toLowerCase(),cur=t.currency||'TZS',d=date(t.date),amount=num(t.amount);
+        if(type==='revenue'){
+          const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
+          const duplicate=events.some(e=>e.date===d&&e.currency===cur&&Math.abs(e.amount-amount)<.01&&!!client&&!!e.client&&e.client===client);
+          if(!duplicate)add(out,cur,amount);
+        }else if(type==='expenditure'||type==='drawing')add(out,cur,-amount);
+      });
+      return out;
+    };
+    const plus=(base,movement)=>{const out={...base};Object.keys(movement||{}).forEach(cur=>add(out,cur,movement[cur]));return out;};
     const priorDate=new Date(start+'T00:00:00');priorDate.setDate(priorDate.getDate()-1);
     const prior=priorDate.getFullYear()+'-'+String(priorDate.getMonth()+1).padStart(2,'0')+'-'+String(priorDate.getDate()).padStart(2,'0');
     const historicalPeriod=end<=anchor;
-    const openingByCur=historicalThrough(prior);
-    const closingByCur=historicalThrough(end);
+    const openingByCur=historicalPeriod?historicalThrough(prior):plus(anchorClosing,through(prior));
+    const closingByCur=historicalPeriod?historicalThrough(end):plus(anchorClosing,through(end));
     const inflowsByCur=periodCollections(),outflowsByCur=periodCashOutflows();
     return {
       openingByCur,closingByCur,openingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},closingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},
       inflowsByCur,outflowsByCur,start,end,
       openingBalanceConfigured:!historicalPeriod,reconciliationPending:historicalPeriod,
-      balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; from December 2026 onward, opening and closing cash carry forward cumulatively by currency; payment channels ignored; not bank-statement verified'
+      balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; from the confirmed 30 November 2026 closing balance (TZS 38,500; USD 100), December onward carries forward only subsequent cash movements by currency; payment channels ignored; not bank-statement verified'
     };
   }
 
