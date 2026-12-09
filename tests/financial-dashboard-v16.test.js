@@ -250,3 +250,12 @@ selectedPeriod={start:'2026-11-01',end:'2026-11-30',monthStr:'2026-11'};
 const novemberCash=global.MOLMSFinanceV16.audit();
 assert.deepEqual(novemberCash.cashAvailable,{TZS:38500,USD:100});
 console.log('November 2026 cash available reconciliation regression: PASS');
+
+// December must inherit the full November closing balance in both currencies,
+// even where December has not yet recorded any receipts or outflows.
+selectedPeriod={start:'2026-12-01',end:'2026-12-31',monthStr:'2026-12'};
+const decemberCarryForward=global.MOLMSFinanceV16.audit();
+assert.deepEqual(decemberCarryForward.cash,{TZS:38500,USD:100});
+assert.deepEqual(decemberCarryForward.cashAvailable,{TZS:38500,USD:100});
+assert.match(decemberCarryForward.cashAvailablePolicy,/opening cash carries forward cumulatively by currency/);
+console.log('December 2026 TZS + USD opening cash carry-forward regression: PASS');
