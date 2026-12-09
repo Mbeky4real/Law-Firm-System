@@ -275,7 +275,7 @@
       openingByCur,closingByCur,openingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},closingChannels:{bank:{},cash:{},mobileMoney:{},unallocated:{},bankAccounts:{}},
       inflowsByCur,outflowsByCur,start,end,
       openingBalanceConfigured:!historicalPeriod,reconciliationPending:historicalPeriod,
-      balanceBasis:'Opening and closing cash are carried forward cumulatively from approved recorded invoice cash and manual receipts/outflows through the prior day and period end; TZS and USD remain separate; payment channels ignored; not bank-statement verified'
+      balanceBasis:'Historical periods show cumulative recorded ledger movements without claiming a reconciled balance; from December 2026 onward, opening and closing cash carry forward cumulatively by currency; payment channels ignored; not bank-statement verified'
     };
   }
 
@@ -760,6 +760,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; periods after 30 November 2026 use the user-confirmed zero TZS baseline; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; opening cash carries forward cumulatively by currency; payment channels ignored; WHT excluded; TZS and USD are never combined',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; from December 2026 opening cash carries forward cumulatively by currency; payment channels ignored; WHT excluded; TZS and USD are never combined',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
