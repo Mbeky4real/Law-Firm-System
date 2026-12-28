@@ -744,7 +744,14 @@
     });
   }
   let lastDataSignature='';
+  // Keep the finance integrity check, but do not repeatedly scan all ledger rows
+  // while another module is active or while a user is entering data. The finance
+  // mutation coordinator performs immediate refreshes after local writes.
   setInterval(()=>{
+    const page=q('page-findash');
+    if(!page||page.hidden||getComputedStyle(page).display==='none')return;
+    const focused=document.activeElement;
+    if(focused&&focused.matches&&focused.matches('input,textarea,select,[contenteditable="true"]'))return;
     const kpi=q('fdKpiRow'),client=q('fdClientMatterRevenueV2');
     if(!kpi&&!client)return;
     const d=data();
@@ -754,7 +761,7 @@
     const signature=[invoiceSignature,manualApprovalSignature,d.entries.length,d.payroll.length,d.office.length,bounds().start,bounds().end].join('|');
     enforceExecutiveSnapshot();
     if(signature!==lastDataSignature){lastDataSignature=signature;refresh()}
-  },500);
+  },5000);
   if(typeof MutationObserver!=='undefined'){
     const snapshotObserver=new MutationObserver(()=>enforceExecutiveSnapshot());
     const observeSnapshot=()=>{const host=q('fdKpiRow');if(host&&!host.__molmsApprovedSnapshotObserver){snapshotObserver.observe(host,{childList:true,subtree:true,characterData:true});host.__molmsApprovedSnapshotObserver=true}};
