@@ -35,6 +35,15 @@
     if(!openFor(b))return;
     e.preventDefault();e.stopPropagation();try{e.stopImmediatePropagation()}catch(x){}
   },true);
-  function normalize(){document.querySelectorAll('button').forEach(b=>{if(isAdd(b)){b.disabled=false;b.removeAttribute('disabled');b.style.pointerEvents='auto';b.style.cursor='pointer';}});}
-  normalize();new MutationObserver(normalize).observe(document.body,{childList:true,subtree:true});
+  function normalize(root){(root||document).querySelectorAll('button').forEach(b=>{if(isAdd(b)){b.disabled=false;b.removeAttribute('disabled');b.style.pointerEvents='auto';b.style.cursor='pointer';}});}
+  ['page-cause','page-nonlit','clMatterModal','nlMatterModal'].map(id=>document.getElementById(id)).filter(Boolean).forEach(root=>{
+    normalize(root);
+    let queued=false;
+    const observer=new MutationObserver(()=>{
+      if(queued)return;
+      queued=true;
+      requestAnimationFrame(()=>{queued=false;if(root.isConnected)normalize(root)});
+    });
+    observer.observe(root,{childList:true,subtree:true});
+  });
 })();
