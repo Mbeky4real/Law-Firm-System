@@ -259,3 +259,27 @@ assert.deepEqual(decemberCarryForward.cash,{TZS:38500,USD:100});
 assert.deepEqual(decemberCarryForward.cashAvailable,{TZS:38500,USD:100});
 assert.match(decemberCarryForward.cashAvailablePolicy,/opening cash carries forward cumulatively by currency/);
 console.log('December 2026 TZS + USD opening cash carry-forward regression: PASS');
+
+
+// Historical periods auto-reconcile against their available ledger records.
+// A missing independently verified opening bank balance must not, by itself,
+// force the financial status to "Needs Reconciliation" or "Critical".
+global._fdAllInvoices = [];
+global._fdAllManual = [
+  {id:'historical-expense',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-07-10',amount:100,currency:'TZS'}
+];
+global.MOLMSFinanceV16.setPaymentRowsForTest([]);
+selectedPeriod={start:'2026-07-01',end:'2026-07-31',monthStr:'2026-07'};
+const historicalStatus=global.MOLMSFinanceV16.financialStatusSnapshot();
+assert.equal(historicalStatus.confirmedCarryForward,false);
+assert.equal(historicalStatus.level,'Healthy'); // no ledger or approval exception
+assert.equal(historicalStatus.cash,-100); // negative monthly movement is not mislabelled as negative cash balance
+
+// After the confirmed November baseline, the normal carried-forward cash
+// position remains subject to the negative-cash check.
+selectedPeriod={start:'2026-12-01',end:'2026-12-31',monthStr:'2026-12'};
+global._fdAllManual = [];
+const decemberStatus=global.MOLMSFinanceV16.financialStatusSnapshot();
+assert.equal(decemberStatus.confirmedCarryForward,true);
+assert.equal(decemberStatus.level,'Healthy');
+console.log('financial status auto-reconciliation regression: PASS');
