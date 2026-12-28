@@ -556,8 +556,16 @@
       ${payrollSourceError?'<div style="font-size:10px;color:#b42318;margin-top:8px">Payroll source could not be verified. Refresh the dashboard or check payroll permissions.</div>':payrollLinesError?'<div style="font-size:10px;color:#92400e;margin-top:8px">Payroll summary is available, but employee-level health-insurance detail could not be read.</div>':''}
     </div>`;
   }
-  function renderStatus(){
-    const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0,cashVerified=!!m.cash.openingBalanceConfigured&&!m.cash.reconciliationPending&&!paymentLedgerLoadError&&!!m.cashAvailable&&Number.isFinite(Number(m.cashAvailable.TZS)),cash=cashVerified?num(m.cashAvailable.TZS):null;
+  // Derive status from actual ledger and approval exceptions. Historical periods
+  // before the 30 November 2026 carry-forward baseline are calculated from the
+  // recorded transaction ledger; the absence of a separately verified opening
+  // bank balance is not itself a reconciliation exception. We only assess a
+  // negative carried-forward cash balance once the confirmed baseline applies.
+  function financialStatusSnapshot(){
+    const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0;
+    const cashAvailableLoaded=!paymentLedgerLoadError&&!!m.cashAvailable&&Number.isFinite(Number(m.cashAvailable.TZS));
+    const cash=cashAvailableLoaded?num(m.cashAvailable.TZS):null;
+    const confirmedCarryForward=m.cash.end>'2026-11-30';
     const {start,end}=bounds(),{manual}=data();
     const activeManual=manual.filter(t=>{
       const d=date(t.date),type=String(t.tx_type||'').toLowerCase();
@@ -569,13 +577,10 @@
       const anyApproved=String(t.status||'').toLowerCase()==='approved'||t.is_approved===true||String(t.approval_status||'').toLowerCase()==='approved';
       return anyApproved&&!isConsistentlyApproved(t);
     });
-    // Status priority: any ledger/approval exception > negative cash > collection quality.
-    // Pending manual transactions are visible as a notification, never included in approved cash totals.
     let level='Healthy',color='#16a34a',statusKey='healthy';
     const issues=reconciliationIssues();
     if(issues.length||paymentLedgerLoadError||pendingManual.length||approvalInconsistencies.length){level='Needs Reconciliation';color='#b45309';statusKey='reconciliation'}
-    else if(!cashVerified){level='Needs Reconciliation';color='#b45309';statusKey='reconciliation'}
-    else if(cash<0){level='Critical';color='#dc2626';statusKey='critical'}
+    else if(confirmedCarryForward&&cashAvailableLoaded&&cash<0){level='Critical';color='#dc2626';statusKey='critical'}
     else if(num(m.revenue.TZS)>0&&ratio<0.6){level='Poor Collections';color='#ea580c';statusKey='poor'}
     else if(num(m.revenue.TZS)>0&&ratio<0.8){level='Watch';color='#ca8a04';statusKey='watch'}
     const notices=[];
@@ -583,7 +588,11 @@
     if(approvalInconsistencies.length)notices.push(`${approvalInconsistencies.length} approval record(s) inconsistent`);
     if(issues.length)notices.push(`${issues.length} invoice payment issue(s)`);
     if(paymentLedgerLoadError)notices.push('invoice payment ledger unavailable');
-    if(paymentLedgerLoadError)notices.push('ledger balance unavailable');
+    return {m,ratio,cash,cashAvailableLoaded,confirmedCarryForward,level,color,statusKey,issues,notices,pendingManual,approvalInconsistencies};
+  }
+
+  function renderStatus(){
+    const {m,ratio,cash,cashAvailableLoaded,confirmedCarryForward,level,color,statusKey,issues,notices,pendingManual,approvalInconsistencies}=financialStatusSnapshot();
     const statusLabel=`Financial Status: ${level} · ${typeof fdPeriodLabel==='function'?fdPeriodLabel():'Selected period'}${notices.length?' · '+notices.join(' · '):''}`;
     const text=q('fdStatusText');
     if(text)text.textContent=statusLabel;
@@ -631,7 +640,7 @@
       dot.style.setProperty('border-color',color,'important');
       box.insertBefore(dot,box.firstChild);
     }
-    const intel=q('fdIntelligence');if(intel)intel.innerHTML=`<b>${level}:</b> ${Math.round(ratio*100)}% of TZS gross billings settled. ${cashVerified?`Cash available after carrying forward previous months is <b>${money('TZS',cash)}</b>.`:'Cash Available is withheld until the opening cash/bank balance is verified.'} ${notices.length?esc(notices.join('; '))+'.':''}`;
+    const intel=q('fdIntelligence');if(intel)intel.innerHTML=`<b>${level}:</b> ${Math.round(ratio*100)}% of TZS gross billings settled. ${cashAvailableLoaded?(confirmedCarryForward?`Cash available after carrying forward the confirmed closing balance is <b>${money('TZS',cash)}</b>.`:'Historical cash movement is ledger-derived; it is not represented as a bank-statement-verified closing balance.'):'Cash figures are unavailable because the invoice payment ledger could not be loaded.'} ${notices.length?esc(notices.join('; '))+'.':''}`;
   }
 
   function render(){
@@ -775,7 +784,7 @@
     bridgedFdRenderKpi.__molmsV16ThreeCardBridge=true;
     window.fdRenderKpi=bridgedFdRenderKpi;
   }
-  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,
+  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,financialStatusSnapshot,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
     audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; from December 2026 opening cash carries forward cumulatively by currency; payment channels ignored; WHT excluded; TZS and USD are never combined',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
