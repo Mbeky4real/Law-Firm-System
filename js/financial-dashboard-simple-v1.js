@@ -484,9 +484,20 @@
         return result;
       };
     }
-    const observer=new MutationObserver(()=>requestAnimationFrame(restoreManualLedger));
-    observer.observe(document.documentElement,{childList:true,subtree:true});
-    window.MOLMSFinancialDashboardSimpleV1.manualLedgerObserver=observer;
+    const page=document.getElementById('page-findash');
+    if(page){
+      let queued=false;
+      const observer=new MutationObserver(()=>{
+        if(queued)return;
+        queued=true;
+        requestAnimationFrame(()=>{
+          queued=false;
+          if(page.isConnected&&page.style.display!=='none')restoreManualLedger();
+        });
+      });
+      observer.observe(page,{childList:true,subtree:true});
+      window.MOLMSFinancialDashboardSimpleV1.manualLedgerObserver=observer;
+    }
     [250,700,1400,2600].forEach(delay=>setTimeout(restoreManualLedger,delay));
   }
 
@@ -510,9 +521,18 @@
     // V16 is the sole owner of KPI rendering. This module only applies
     // non-KPI presentation improvements to the dashboard.
     apply();
-    if (!window.MOLMSFinancialDashboardSimpleV1.observer && document.documentElement) {
-      const observer = new MutationObserver(() => apply());
-      observer.observe(document.documentElement, { childList:true, subtree:true });
+    const page=document.getElementById('page-findash');
+    if (!window.MOLMSFinancialDashboardSimpleV1.observer && page) {
+      let queued=false;
+      const observer = new MutationObserver(() => {
+        if(queued)return;
+        queued=true;
+        requestAnimationFrame(()=>{
+          queued=false;
+          if(page.isConnected&&page.style.display!=='none')apply();
+        });
+      });
+      observer.observe(page, { childList:true, subtree:true });
       window.MOLMSFinancialDashboardSimpleV1.observer = observer;
     }
   }
