@@ -257,7 +257,7 @@ selectedPeriod={start:'2026-12-01',end:'2026-12-31',monthStr:'2026-12'};
 const decemberCarryForward=global.MOLMSFinanceV16.audit();
 assert.deepEqual(decemberCarryForward.cash,{TZS:38500,USD:100});
 assert.deepEqual(decemberCarryForward.cashAvailable,{TZS:38500,USD:100});
-assert.match(decemberCarryForward.cashAvailablePolicy,/opening cash carries forward cumulatively by currency/);
+assert.match(decemberCarryForward.cashAvailablePolicy,/December 2026 closing cash carries forward the recorded 30 November baseline/);
 console.log('December 2026 TZS + USD opening cash carry-forward regression: PASS');
 
 
