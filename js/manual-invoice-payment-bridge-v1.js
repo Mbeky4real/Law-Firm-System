@@ -7,7 +7,7 @@
   'use strict';
   if(window.MOLMSManualInvoicePaymentBridgeV1)return;
 
-  const $=id=>document.getElementById(id);
+  const $=id=>document.getElementById(id);\n  const getSb=()=>typeof sb!=='undefined'&&sb?sb:(window.supabaseClient||window.sb||null);
   const clean=v=>String(v??'').trim();
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money=(currency,amount)=>`${currency||'TZS'} ${Number(amount||0).toLocaleString()}`;
@@ -28,7 +28,7 @@
     if(loading)return loading;
     loading=(async()=>{
       if(!window.sb)throw new Error('Database connection is not ready. Please try again.');
-      const {data,error}=await window.sb.from('invoices')
+      const client=getSb();\n      if(!client)throw new Error('Database connection is not ready. Please try again.');\n      const {data,error}=await client.from('invoices')
         .select('id,invoice_number,invoice_date,due_date,client_name,matter_ref,matter_title,currency,invoice_type,status,total_due,amount_paid,withholding_tax_amount')
         .eq('invoice_type','tax')
         .order('invoice_date',{ascending:false});
