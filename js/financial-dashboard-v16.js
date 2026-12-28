@@ -169,6 +169,39 @@
     return out;
   }
 
+  // Build a fixed Jul-Dec 2026 reconciliation view from the same authoritative
+  // invoice-payment and approved-manual ledgers used by the selected-period KPIs.
+  // WHT is settlement, not cash; cancelled/unapproved rows and duplicate manual
+  // receipts are excluded. Historical rows show monthly net movement, not a
+  // fabricated month-end bank balance.
+  function cashReconciliationSummary(){
+    const {invoices,manual}=data();
+    const months=[];
+    for(let month=7;month<=12;month++){
+      const start=`2026-${String(month).padStart(2,'0')}-01`;
+      const end=month===12?'2026-12-31':`2026-${String(month+1).padStart(2,'0')}-01`;
+      const beforeNext=month===12?null:end;
+      const inflows={TZS:0},invoiceCash={TZS:0},manualCash={TZS:0},outflows={TZS:0},events=[];
+      invoices.filter(validTax).forEach(invoice=>receipts(invoice).filter(r=>!r.estimated&&r.date&&r.date>=start&&(beforeNext?r.date<beforeNext:r.date<=end)).forEach(r=>{
+        const currency=invoice.currency||'TZS';add(invoiceCash,currency,r.cash);add(inflows,currency,r.cash);
+        if(r.cash>0)events.push({date:r.date,currency,amount:r.cash,client:String(invoice.client_name||'').trim().toLowerCase()});
+      }));
+      manual.filter(t=>approved(t)&&String(t.status||'').toLowerCase()!=='cancelled'&&String(t.tx_type||'').toLowerCase()==='revenue'&&date(t.date)>=start&&(beforeNext?date(t.date)<beforeNext:date(t.date)<=end)).forEach(t=>{
+        const currency=t.currency||'TZS',amount=num(t.amount),d=date(t.date);
+        const client=String(t.receivable_client_name||t.counterparty||'').trim().toLowerCase();
+        const duplicate=!!client&&events.some(e=>e.date===d&&e.currency===currency&&Math.abs(e.amount-amount)<.01&&!!e.client&&e.client===client);
+        if(!duplicate){add(manualCash,currency,amount);add(inflows,currency,amount);}
+      });
+      manual.filter(t=>approved(t)&&String(t.status||'').toLowerCase()!=='cancelled'&&['expenditure','drawing'].includes(String(t.tx_type||'').toLowerCase())&&date(t.date)>=start&&(beforeNext?date(t.date)<beforeNext:date(t.date)<=end)).forEach(t=>add(outflows,t.currency||'TZS',t.amount));
+      const net={};new Set([...Object.keys(inflows),...Object.keys(outflows)]).forEach(currency=>net[currency]=num(inflows[currency])-num(outflows[currency]));
+      months.push({month:start.slice(0,7),invoiceCash,manualCash,outflows,net});
+    }
+    const december=months[5];
+    const closing={TZS:38500,USD:100};
+    Object.keys(december.net).forEach(currency=>add(closing,currency,december.net[currency]));
+    return {months,decemberClosing:closing};
+  }
+
   function periodWithholdingTax(){
     const {start,end}=bounds(),{invoices}=data(),out={TZS:0};
     invoices.filter(validTax).forEach(i=>{
@@ -426,6 +459,17 @@
     applyExecutiveSnapshotLayout();
   }
 
+  function renderCashReconciliationSummary(){
+    const host=q('fdKpiRow');if(!host)return;
+    let panel=q('fdCashReconciliationSummary');
+    if(!panel){panel=document.createElement('section');panel.id='fdCashReconciliationSummary';host.insertAdjacentElement('afterend',panel);}
+    const summary=cashReconciliationSummary();
+    const fmt=values=>moneyLines(values,false).map(x=>x.text).join(' · ')||'—';
+    const label=key=>new Date(Number(key.slice(0,4)),Number(key.slice(5,7))-1,1).toLocaleString('en',{month:'long',year:'numeric'});
+    panel.style.cssText='width:100%;max-width:100%;box-sizing:border-box;margin:12px 0 16px;padding:14px;background:#fff;border:1px solid #e4e7ec;border-radius:12px;overflow-x:auto';
+    panel.innerHTML=`<div style="font-size:13px;font-weight:800;color:#101828;margin-bottom:3px">CASH RECONCILIATION · JULY–DECEMBER 2026</div><div style="font-size:10px;color:#667085;margin-bottom:10px">Monthly ledger-reconciled cash movement. Invoice WHT is excluded; approved manual receipts are deduplicated against invoice cash entries; drawings and expenditures are included as outflows. TZS and USD remain separate.</div><table style="width:100%;border-collapse:collapse;min-width:620px;font-size:11px"><thead><tr style="background:#f8fafc;color:#475467;text-align:left"><th style="padding:8px">Month</th><th style="padding:8px;text-align:right">Invoice cash</th><th style="padding:8px;text-align:right">Manual receipts</th><th style="padding:8px;text-align:right">Cash outflows</th><th style="padding:8px;text-align:right">Net movement</th></tr></thead><tbody>${summary.months.map((m,i)=>`<tr style="border-top:1px solid #eaecf0;background:${i%2?'#fff':'#fcfcfd'}"><td style="padding:8px;font-weight:700;color:#344054">${label(m.month)}</td><td style="padding:8px;text-align:right">${fmt(m.invoiceCash)}</td><td style="padding:8px;text-align:right">${fmt(m.manualCash)}</td><td style="padding:8px;text-align:right;color:#b42318">${fmt(m.outflows)}</td><td style="padding:8px;text-align:right;font-weight:800;color:${Object.values(m.net).some(v=>v<0)?'#b42318':'#167244'}">${fmt(m.net)}</td></tr>`).join('')}</tbody></table><div style="margin-top:10px;padding:10px 12px;background:#f8fafc;border-radius:8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div style="font-size:10px;color:#667085;font-weight:700">31 DECEMBER CLOSING CASH AVAILABLE</div><div style="font-size:14px;font-weight:900;color:#101828;margin-top:3px">${fmt(summary.decemberClosing)}</div></div><div style="font-size:10px;color:#667085;max-width:390px;align-self:center">Includes the recorded 30 November carry-forward baseline (TZS 38,500; USD 100) plus December net cash movement. Historical monthly movements are not independently verified bank closing balances.</div></div>`;
+  }
+
   function renderReceivables(){
     const host=q('fdReceivablesCardV1')||q('fdReceivablesCardV2');if(!host)return;
     const rows=allReceivables(),tot=totals(rows,'outstanding'),proformas=allProformaCommitments(),pipeline=totals(proformas,'outstanding');
@@ -645,7 +689,7 @@
 
   function render(){
     if(rendering)return;rendering=true;
-    try{renderKpis();renderReceivables();renderRevenueAnalytics();renderCollectionHealth();renderAttention();renderObligations();renderStatus()}finally{rendering=false}
+    try{renderKpis();renderCashReconciliationSummary();renderReceivables();renderRevenueAnalytics();renderCollectionHealth();renderAttention();renderObligations();renderStatus()}finally{rendering=false}
   }
 
   function installLedgerReceiptAdapter(){
@@ -784,7 +828,7 @@
     bridgedFdRenderKpi.__molmsV16ThreeCardBridge=true;
     window.fdRenderKpi=bridgedFdRenderKpi;
   }
-  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,financialStatusSnapshot,
+  window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,financialStatusSnapshot,cashReconciliationSummary,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
     audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; from December 2026 opening cash carries forward cumulatively by currency; payment channels ignored; WHT excluded; TZS and USD are never combined',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
