@@ -283,3 +283,34 @@ const decemberStatus=global.MOLMSFinanceV16.financialStatusSnapshot();
 assert.equal(decemberStatus.confirmedCarryForward,true);
 assert.equal(decemberStatus.level,'Healthy');
 console.log('financial status auto-reconciliation regression: PASS');
+
+
+// Monthly reconciliation summary uses the same ledger rules as the dashboard:
+// WHT is excluded, duplicate manual receipts are suppressed, and only approved
+// manual cash transactions contribute to the net movement.
+global._fdAllInvoices = [
+  {id:'summary-aug',invoice_type:'tax',status:'issued',client_name:'Summary Client',currency:'TZS',invoice_date:'2026-08-01',total_due:5300,amount_paid:5000,withholding_tax_amount:300},
+  {id:'summary-dec-tzs',invoice_type:'tax',status:'issued',client_name:'December Client',currency:'TZS',invoice_date:'2026-12-01',total_due:9500,amount_paid:9000,withholding_tax_amount:500},
+  {id:'summary-dec-usd',invoice_type:'tax',status:'issued',client_name:'USD Client',currency:'USD',invoice_date:'2026-12-01',total_due:250,amount_paid:250}
+];
+global._fdAllManual = [
+  {id:'summary-duplicate',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-08-05',amount:5000,currency:'TZS',counterparty:'Summary Client'},
+  {id:'summary-manual-receipt',status:'approved',approval_status:'approved',is_approved:true,tx_type:'revenue',date:'2026-08-06',amount:1000,currency:'TZS',counterparty:'Walk-in'},
+  {id:'summary-aug-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'expenditure',date:'2026-08-07',amount:2000,currency:'TZS'},
+  {id:'summary-dec-outflow',status:'approved',approval_status:'approved',is_approved:true,tx_type:'drawing',date:'2026-12-07',amount:1500,currency:'TZS'},
+  {id:'summary-cancelled',status:'cancelled',approval_status:'cancelled',is_approved:false,tx_type:'expenditure',date:'2026-12-08',amount:999999,currency:'TZS'}
+];
+global.MOLMSFinanceV16.setPaymentRowsForTest([
+  {id:'summary-aug-payment',invoice_id:'summary-aug',payment_date:'2026-08-05',cash_amount:5000,withholding_tax_amount:300,payment_date_is_estimated:false},
+  {id:'summary-dec-tzs-payment',invoice_id:'summary-dec-tzs',payment_date:'2026-12-05',cash_amount:9000,withholding_tax_amount:500,payment_date_is_estimated:false},
+  {id:'summary-dec-usd-payment',invoice_id:'summary-dec-usd',payment_date:'2026-12-06',cash_amount:250,withholding_tax_amount:0,payment_date_is_estimated:false}
+]);
+const monthlySummary=global.MOLMSFinanceV16.cashReconciliationSummary();
+assert.equal(monthlySummary.months.length,6);
+assert.deepEqual(monthlySummary.months[1].invoiceCash,{TZS:5000});
+assert.deepEqual(monthlySummary.months[1].manualCash,{TZS:1000});
+assert.deepEqual(monthlySummary.months[1].outflows,{TZS:2000});
+assert.deepEqual(monthlySummary.months[1].net,{TZS:4000});
+assert.deepEqual(monthlySummary.months[5].net,{TZS:7500,USD:250});
+assert.deepEqual(monthlySummary.decemberClosing,{TZS:46000,USD:350});
+console.log('July-December monthly cash reconciliation display regression: PASS');
