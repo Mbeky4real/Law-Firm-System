@@ -176,11 +176,10 @@ function boot(){
     queued=true;
     requestAnimationFrame(()=>{queued=false;decorate()});
   };
-  const list=$id('docList');
-  if(list)new MutationObserver(run).observe(list,{childList:true,subtree:true});
-  const body=document.body;
-  if(body)new MutationObserver(run).observe(body,{childList:true,subtree:true});
-  setInterval(decorate,1500);
+  // Watch only the Documents module. A body-wide observer plus a polling timer
+  // caused repeated full document-list scans while users worked in other modules.
+  const page=$id('page-documents');
+  if(page)new MutationObserver(run).observe(page,{childList:true,subtree:true});
 }
 
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});
