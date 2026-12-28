@@ -32,10 +32,13 @@
   function init() {
     const doc = document;
     removeControl(doc);
-    if (doc.body && !doc.body.__molmsDailyDeleteObserverV1) {
+    const page = doc.getElementById('page-reports');
+    if (page && !page.__molmsDailyDeleteObserverV1) {
+      // The safeguard is relevant only to Daily Reports. Avoid observing every
+      // text-node change across the entire application document.
       const observer = new MutationObserver(() => removeControl(doc));
-      observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
-      doc.body.__molmsDailyDeleteObserverV1 = observer;
+      observer.observe(page, { childList: true, subtree: true });
+      page.__molmsDailyDeleteObserverV1 = observer;
     }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
