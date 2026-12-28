@@ -49,11 +49,19 @@ function refineSelect(sel){
   });
   if(other)sel.insertBefore(fragment,other);else sel.appendChild(fragment);
 }
-function scan(){document.querySelectorAll('select').forEach(refineSelect)}
+function scan(root){(root||document).querySelectorAll('select').forEach(refineSelect)}
 function boot(){
-  scan();
-  const mo=new MutationObserver(scan);
-  mo.observe(document.body,{childList:true,subtree:true});
+  const roots=['page-findash','page-expenses'].map(id=>document.getElementById(id)).filter(Boolean);
+  roots.forEach(root=>{
+    scan(root);
+    let queued=false;
+    const mo=new MutationObserver(()=>{
+      if(queued)return;
+      queued=true;
+      requestAnimationFrame(()=>{queued=false;if(root.isConnected)scan(root)});
+    });
+    mo.observe(root,{childList:true,subtree:true});
+  });
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
