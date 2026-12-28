@@ -375,13 +375,18 @@
       {label:'Advances pending acquittal (still deducted from cash)',value:parts.pendingAdvances}
     ]);
     else {
-      content=detailRows('Cash available reconciliation · selected period',[
+      const carryForwardPeriod=m.cash.end>'2026-11-30';
+      content=carryForwardPeriod?detailRows('Cash available reconciliation · selected period',[
         {label:'Opening cash carried forward',value:m.cash.openingByCur},
         {label:'Verified invoice cash + approved manual receipts',value:m.cash.inflowsByCur},
         {label:'All approved manual expenditure and drawings',value:negateTotals(m.cash.outflowsByCur)},
         {label:'CLOSING CASH AVAILABLE',value:m.cashAvailable}
+      ]):detailRows('Monthly cash movement reconciliation · selected period',[
+        {label:'Invoice cash + approved manual receipts',value:m.cash.inflowsByCur},
+        {label:'All approved manual expenditure and drawings',value:negateTotals(m.cash.outflowsByCur)},
+        {label:'NET MONTHLY CASH MOVEMENT',value:m.cashAvailable}
       ])+
-        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">Cash Available includes the previous closing balance carried forward, plus verified invoice cash and approved manual receipts, less every approved manual expenditure and drawing. WHT is excluded from cash; currencies are never combined. Payment channel does not change the consolidated total. This is a ledger-derived balance, not a bank-statement verification.</div>`;
+        `<div style="grid-column:1/-1;padding:10px 12px;border:1px solid #f2d6a3;background:#fffbeb;border-radius:8px;font-size:11px;color:#92400e">${carryForwardPeriod?'Closing cash includes the recorded 30 November carry-forward balance plus selected-period invoice cash and approved manual receipts, less approved manual expenditure and drawings.':'Historical figure is the selected month’s net cash movement; it is not a month-end cash balance because the opening cash position for that month is not independently established.'} WHT is excluded from cash; currencies are never combined. This is a ledger-derived figure, not a bank-statement verification.</div>`;
     }
     panel.dataset.kind=which;
     panel.style.cssText='grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;padding:14px;background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 4px 14px rgba(16,24,40,.06);margin-top:2px';
@@ -454,7 +459,7 @@
     host.innerHTML=[
       card('TOTAL REVENUE',m.revenue,'#16803d',`Gross tax invoice totals (VAT included where charged) + approved manual revenue · ${label}`,'revenue'),
       card('TOTAL EXPENSES',m.expenses,'#b42318',`Approved operating expenses; drawings and loan principal excluded · ${label}`,'expenses'),
-      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`Closing cash balance including previous-month carry-forward · ${label}`,'cash')
+      card('CASH AVAILABLE',m.cashAvailable,num(m.cashAvailable?.TZS)>=0?'#167244':'#b42318',`${m.cash.end>'2026-11-30'?'Closing cash balance including the 30 November carry-forward baseline':'Monthly net cash movement; historical opening balance not independently established'} · ${label}`,'cash')
     ].join('');
     applyExecutiveSnapshotLayout();
   }
@@ -831,6 +836,6 @@
   window.MOLMSFinanceV16={metrics,periodClientRows,allReceivables,allProformaCommitments,render,refresh,showDetails,financialStatusSnapshot,cashReconciliationSummary,
     setPaymentRowsForTest(rows){paymentRows=Array.isArray(rows)?rows:[];paymentLedgerLoadError=false},
     paymentIntegrity,
-    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'historical periods show cumulative recorded ledger movements without claiming a reconciled balance; approved invoice cash receipts and manual revenue less approved expenditure, partner drawings and loan repayments; from December 2026 opening cash carries forward cumulatively by currency; payment channels ignored; WHT excluded; TZS and USD are never combined',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
+    audit:()=>{const m=metrics();return {version:22,period:bounds(),revenue:m.revenue,collected:m.collected,withholdingTax:periodWithholdingTax(),reconciliationIssues:reconciliationIssues().length,newReceivables:m.newReceivables,totalReceivables:m.totalReceivables,proformaPipeline:m.proformaPipeline,cash:m.cash.closingByCur,expenses:m.expenses,cashAvailable:m.cashAvailable,cashAvailablePolicy:'July-November 2026 selected periods show monthly net cash movement from verified invoice cash receipts plus approved manual revenue less approved expenditure, partner drawings and loan repayments; December 2026 closing cash carries forward the recorded 30 November baseline (TZS 38,500; USD 100) plus December net movement; payment channels ignored; WHT excluded; TZS and USD are never combined; historical monthly movements are not bank-statement-verified closing balances',cashChannels:m.cash.closingChannels,bankAccounts:m.cash.closingChannels.bankAccounts,balanceBasis:m.cash.balanceBasis,vat:vatPosition(),paymentLedgerRows:paymentRows.length}}
   };
 })();
