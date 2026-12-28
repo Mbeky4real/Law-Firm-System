@@ -563,7 +563,7 @@
   // negative carried-forward cash balance once the confirmed baseline applies.
   function financialStatusSnapshot(){
     const m=metrics(),periodRows=periodClientRows(),periodRevenue=totals(periodRows,'revenue'),periodSettled=totals(periodRows,'paid'),ratio=num(periodRevenue.TZS)?num(periodSettled.TZS)/num(periodRevenue.TZS):0;
-    const cashAvailableLoaded=!paymentLedgerLoadError&&!!m.cashAvailable&&Number.isFinite(Number(m.cashAvailable.TZS));
+    const cashAvailableLoaded=!paymentLedgerLoadError&&!!m.cashAvailable&&Object.values(m.cashAvailable).every(value=>Number.isFinite(Number(value)));
     const cash=cashAvailableLoaded?num(m.cashAvailable.TZS):null;
     const confirmedCarryForward=m.cash.end>'2026-11-30';
     const {start,end}=bounds(),{manual}=data();
