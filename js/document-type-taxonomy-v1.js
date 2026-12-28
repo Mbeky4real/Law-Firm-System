@@ -53,8 +53,11 @@
 
   function boot() {
     upgradeDocumentType();
-    const observer = new MutationObserver(upgradeDocumentType);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const page = document.getElementById('page-documents');
+    if (page) {
+      const observer = new MutationObserver(upgradeDocumentType);
+      observer.observe(page, { childList: true, subtree: true });
+    }
     document.addEventListener('click', () => setTimeout(upgradeDocumentType, 0), true);
   }
 
